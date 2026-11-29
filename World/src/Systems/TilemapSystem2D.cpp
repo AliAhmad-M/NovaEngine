@@ -13,21 +13,31 @@ using namespace Nova;
 
 // World position of a collision region's origin, given the tilemap's world transform
 static Vector2 ColliderOrigin(const TilemapRegion2D& region,
-	int tileW, int tileH,
-	float orthoOffsetX, float orthoOffsetY,
-	const WorldTransform2D& world)
+	int tileW, int tileH, float mapPixelW, float mapPixelH, const WorldTransform2D& world)
 {
-	float localX = (orthoOffsetX + (float)region.startCol * tileW) * world.scale.x;
-	float localY = (orthoOffsetY + (float)region.startRow * tileH) * world.scale.y;
+	const float sx = world.scale.x, sy = world.scale.y;
 
-	float rad = world.rotation * (3.14159265358979f / 180.0f);
-	float c = std::cos(rad);
-	float s = std::sin(rad);
+	// Map center and region center
+	const float halfMapX = mapPixelW * sx * 0.5f;
+	const float halfMapY = mapPixelH * sy * 0.5f;
+	const float regCx = 0.5f * (float)(region.startCol + region.endCol) * tileW * sx;
+	const float regCy = 0.5f * (float)(region.startRow + region.endRow) * tileH * sy;
 
-	return Vector2(
-		world.position.x + (localX * c - localY * s),
-		world.position.y + (localX * s + localY * c)
-	);
+	// Region center relative to the map center
+	const float dx = regCx - halfMapX;
+	const float dy = regCy - halfMapY;
+	const float rad = world.rotation * (3.14159265358979f / 180.0f);
+	const float c = std::cos(rad);
+	const float s = std::sin(rad);
+
+	const float centerX = world.position.x + halfMapX + (dx * c - dy * s);
+	const float centerY = world.position.y + halfMapY + (dx * s + dy * c);
+
+	// centerOffset is (w/2, h/2) in the RigidBody2D constructor
+	const float offX = 0.5f * (float)(region.endCol - region.startCol) * tileW * sx;
+	const float offY = 0.5f * (float)(region.endRow - region.startRow) * tileH * sy;
+
+	return Vector2(centerX - offX, centerY - offY);
 }
 
 TilemapSystem2D::TilemapSystem2D()
@@ -51,8 +61,7 @@ void TilemapSystem2D::Update(float dt)
 
 		const int tileW = tm->GetTileWidth();
 		const int tileH = tm->GetTileHeight();
-		const float orthoOffsetX = -((tm->GetMapWidth() * tileW) / 2.0f);
-		const float orthoOffsetY = -((tm->GetMapHeight() * tileH) / 2.0f);
+
 		const std::vector<TilemapRegion2D>& regions = tm->GetCollisionRegions();
 
 		// Update child entity transforms
@@ -61,6 +70,7 @@ void TilemapSystem2D::Update(float dt)
 		{
 			auto* tChild = m_ecsRef->GetComponent<Transform2D>(childEntity);
 
+			// Sprite transform
 			if (type == TilemapChildType2D::LayerSprite)
 			{
 				if (!tChild) continue;
@@ -68,13 +78,17 @@ void TilemapSystem2D::Update(float dt)
 				tChild->rotation = t->rotation;
 				tChild->scale = t->scale;
 			}
+
+			// Collider transform
 			else
 			{
 				size_t idx = colliderIdx++;
 				if (!tChild || idx >= regions.size()) continue;
 
-				// Each collider keeps its own offset inside the map
-				tChild->position = ColliderOrigin(regions[idx], tileW, tileH, orthoOffsetX, orthoOffsetY, *t);
+				const float mapPixelW = (float)(tm->GetMapWidth() * tileW);
+				const float mapPixelH = (float)(tm->GetMapHeight() * tileH);
+
+				tChild->position = ColliderOrigin(regions[idx], tileW, tileH, mapPixelW, mapPixelH, *t);
 				tChild->rotation = t->rotation;
 				tChild->scale = t->scale;
 			}
@@ -86,9 +100,9 @@ void TilemapSystem2D::Update(float dt)
 
 void TilemapSystem2D::OnEntityAdded(EntityID e)
 {
-	auto* t = m_ecsRef->GetComponent<Transform2D>(e);
+	auto* t		= m_ecsRef->GetComponent<Transform2D>(e);
 	auto* world = m_ecsRef->GetComponent<WorldTransform2D>(e);
-	auto* tm = m_ecsRef->GetComponent<Tilemap2D>(e);
+	auto* tm	= m_ecsRef->GetComponent<Tilemap2D>(e);
 
 	if (!t || !tm) return;
 	if (!tm->GetChildEntities().empty()) return;
@@ -180,7 +194,7 @@ void TilemapSystem2D::OnEntityAdded(EntityID e)
 		float w = (float)(region.endCol - region.startCol) * tileW;
 		float h = (float)(region.endRow - region.startRow) * tileH;
 
-		Vector2 origin = ColliderOrigin(region, tileW, tileH, 0.0f, 0.0f, colliderWorld);
+		Vector2 origin = ColliderOrigin(region, tileW, tileH, (float)pixelW, (float)pixelH, colliderWorld);
 
 		EntityID colliderEntity = m_ecsRef->CreateEntity();
 		m_ecsRef->AddComponent(colliderEntity, Transform2D(origin, colliderWorld.rotation, colliderWorld.scale));

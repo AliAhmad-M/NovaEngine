@@ -291,6 +291,7 @@ void InspectorPanel::Draw()
             }
             s->hframes = std::max(s->hframes, 1);
             s->vframes = std::max(s->vframes, 1);
+            s->frame = std::clamp(s->frame, 0, s->hframes * s->vframes - 1);
         }
     }
 

@@ -40,6 +40,12 @@ namespace Nova::Editor
 
         void Group(const char* label, std::function<void()> body) override;
 
+        void Enum(const char* name, int* value, const char* const* items, int itemCount) override;
+        void Enum(const char* name, std::function<int()> get, std::function<void(int)> set,
+            const char* const* items, int itemCount) override;
+
+        void Disabled(bool disabled, std::function<void()> body) override;
+
         void Button(const char* label, std::function<void()> onClick) override;
 
     private:
@@ -59,5 +65,6 @@ namespace Nova::Editor
         static bool drawVec2Widget(Vector2& v, float speed);
         static bool drawBoolWidget(bool& v);
         static bool drawStringWidget(std::string& v);
+        static bool drawEnumWidget(int& v, const char* const* items, int itemCount);
     };
 }

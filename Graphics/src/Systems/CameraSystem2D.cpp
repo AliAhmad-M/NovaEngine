@@ -1,7 +1,7 @@
 #include <Graphics/Systems/CameraSystem2D.h>
 #include <Core/Services.h>
 #include <Core/Debug.h>
-#include <Core/Components/Transform2D.h>
+#include <Core/Components/WorldTransform2D.h>
 #include <Graphics/Components/Camera2D.h>
 
 using namespace Nova;
@@ -23,13 +23,13 @@ void CameraSystem2D::Update(float dt)
     for (EntityID e : entities)
     {
         Camera2D* c = m_ecsRef->GetComponent<Camera2D>(e);
-        if (!c) continue;
-        if (c->isMain)
+        if (c && c->isMain)
         {
             mainCamEntity = e;
             break;
         }
     }
+
     if (mainCamEntity == INVALID_ENTITY && !entities.empty())
         mainCamEntity = *entities.begin();
 
@@ -38,8 +38,11 @@ void CameraSystem2D::Update(float dt)
     {
         Camera2D* c = m_ecsRef->GetComponent<Camera2D>(mainCamEntity);
 
-        // Update camera state
+        // Update camera state before clamping offset
         c->SetViewportSize(windowWidth, windowHeight);
+
+        if (WorldTransform2D* t = m_ecsRef->GetComponent<WorldTransform2D>(mainCamEntity))
+            c->SetOffset(t->position);
 
         // Register this as main camera
         Services::Register<Camera2D>(c);

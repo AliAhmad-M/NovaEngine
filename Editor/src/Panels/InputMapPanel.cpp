@@ -4,10 +4,13 @@
 #endif
 
 #include <Editor/Panels/InputMapPanel.h>
+#include <Editor/Theme.h>
 #include <Core/Services.h>
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstring>
 #include <cstdio>
 
@@ -201,20 +204,37 @@ void InputMapPanel::Draw(bool& open)
         previousDown.fill(false);
     }
 
-    ImGui::SetNextWindowSize(ImVec2(500, 400), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(560, 440), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(400, 200), ImGuiCond_FirstUseEver);
 
-    if (!ImGui::Begin("Input Map", &open))
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
+    if (!ImGui::Begin("Input Map", &open, m_windowFlags))
     {
+        ImGui::PopStyleVar();
         ImGui::End();
         return;
     }
+    ImGui::PopStyleVar();
 
     drawToolbar();
 
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
     ImGui::Separator();
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
     drawBindingList();
+
+    if (m_openAddPopup)
+    {
+        ImGui::OpenPopup("AddBindingPopup");
+        m_openAddPopup = false;
+    }
+    if (m_openEditPopup)
+    {
+        ImGui::OpenPopup("EditBindingPopup");
+        m_openEditPopup = false;
+    }
+
     drawAddBindingPopup();
     drawEditBindingPopup();
 
@@ -276,33 +296,39 @@ void InputMapPanel::Reload()
 
 void InputMapPanel::drawToolbar()
 {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 5.0f));
+
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
     if (ImGui::Button("+ Add Action"))
     {
         m_newAction[0] = '\0';
         m_newKey = GLFW_KEY_UNKNOWN;
         m_waitingForKey = false;
-
-        ImGui::OpenPopup("AddBindingPopup");
+        m_openAddPopup = true;
     }
+    ImGui::PopStyleColor(4);
 
     ImGui::SameLine();
 
-    if (m_selectedIndex == -1)
+    const bool hasSelection = (m_selectedIndex >= 0 && m_selectedIndex < (int)m_bindings.size());
+    if (!hasSelection)
         ImGui::BeginDisabled();
 
-    if (ImGui::Button("- Remove"))
+    if (ImGui::Button("Remove"))
     {
-        if (m_selectedIndex >= 0 &&
-            m_selectedIndex < (int)m_bindings.size())
+        if (hasSelection)
         {
             m_bindings.erase(m_bindings.begin() + m_selectedIndex);
             m_selectedIndex = -1;
-
             applyBindings();
         }
     }
 
-    if (m_selectedIndex == -1)
+    if (!hasSelection)
         ImGui::EndDisabled();
 
     ImGui::SameLine();
@@ -312,87 +338,137 @@ void InputMapPanel::drawToolbar()
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Apply bindings to InputMap service");
+
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x));
+    ImGui::InputTextWithHint("##filter", "Filter actions...", m_filter, sizeof(m_filter));
+
+    ImGui::PopStyleVar(2);
 }
 
+static bool ContainsCaseInsensitive(const std::string& haystack, const char* needle)
+{
+    if (!needle || needle[0] == '\0')
+        return true;
+    std::string h = haystack;
+    std::string n = needle;
+    std::transform(h.begin(), h.end(), h.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return h.find(n) != std::string::npos;
+}
 
 void InputMapPanel::drawBindingList()
 {
-    ImGui::PushStyleColor(
-        ImGuiCol_ChildBg,
-        ImVec4(0.15f, 0.15f, 0.15f, 1.0f)
-    );
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::Sunken());
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
 
-    ImGui::BeginChild("##inputmap_list", ImVec2(0, 0), false);
-
-    float colW = ImGui::GetContentRegionAvail().x * 0.5f;
-
-    ImGui::SetCursorPosX(8.0f);
-    ImGui::TextDisabled("Action");
-
-    ImGui::SameLine(colW);
-    ImGui::TextDisabled("Key");
-
-    ImGui::Separator();
-
-    for (int i = 0; i < (int)m_bindings.size(); i++)
+    if (ImGui::BeginChild("##inputmap_list", ImVec2(0, 0), true))
     {
-        auto& b = m_bindings[i];
+        const ImGuiTableFlags tableFlags =
+            ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_BordersInnerH |
+            ImGuiTableFlags_ScrollY |
+            ImGuiTableFlags_SizingStretchProp;
 
-        bool selected = (m_selectedIndex == i);
-
-        ImGui::PushID(i);
-
-        if (ImGui::Selectable(
-            "##row",
-            selected,
-            ImGuiSelectableFlags_SpanAllColumns,
-            ImVec2(0, 22)))
+        if (ImGui::BeginTable("##bindings_table", 3, tableFlags))
         {
-            m_selectedIndex = i;
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+            ImGui::TableSetupColumn("Key Binding", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 108.0f);
+            ImGui::TableHeadersRow();
+
+            int deleteIdx = -1;
+            int visibleCount = 0;
+
+            for (int i = 0; i < (int)m_bindings.size(); i++)
+            {
+                auto& b = m_bindings[i];
+                const char* keyLabel = glfwKeyName(b.glfwKey);
+                if (!ContainsCaseInsensitive(b.action, m_filter) &&
+                    !ContainsCaseInsensitive(keyLabel, m_filter))
+                {
+                    continue;
+                }
+
+                ++visibleCount;
+                ImGui::PushID(i);
+                ImGui::TableNextRow(ImGuiTableRowFlags_None, 28.0f);
+
+                const bool selected = (m_selectedIndex == i);
+
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                if (ImGui::Selectable(
+                    b.action.c_str(),
+                    selected,
+                    ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_SpanAllColumns,
+                    ImVec2(0.0f, 24.0f)))
+                {
+                    m_selectedIndex = i;
+                }
+
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                {
+                    m_editingIndex = i;
+                    m_editKey = b.glfwKey;
+                    m_waitingForKey = false;
+                    m_openEditPopup = true;
+                }
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(Theme::Accent(), "%s", keyLabel);
+
+                ImGui::TableSetColumnIndex(2);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 2.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+                if (ImGui::SmallButton("Edit"))
+                {
+                    m_editingIndex = i;
+                    m_editKey = b.glfwKey;
+                    m_waitingForKey = false;
+                    m_openEditPopup = true;
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.14f, 0.14f, 0.7f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Danger());
+                if (ImGui::SmallButton("Del"))
+                    deleteIdx = i;
+                ImGui::PopStyleColor(2);
+                ImGui::PopStyleVar(2);
+
+                ImGui::PopID();
+            }
+
+            ImGui::EndTable();
+
+            if (deleteIdx >= 0 && deleteIdx < (int)m_bindings.size())
+            {
+                m_bindings.erase(m_bindings.begin() + deleteIdx);
+                if (m_selectedIndex == deleteIdx)
+                    m_selectedIndex = -1;
+                else if (m_selectedIndex > deleteIdx)
+                    --m_selectedIndex;
+                applyBindings();
+            }
+
+            if (visibleCount == 0)
+            {
+                ImGui::Dummy(ImVec2(0.0f, 16.0f));
+                const char* msg = m_bindings.empty()
+                    ? "No actions defined. Click '+ Add Action' to start."
+                    : "No actions match your filter.";
+                const float w = ImGui::GetContentRegionAvail().x;
+                const float tw = ImGui::CalcTextSize(msg).x;
+                ImGui::SetCursorPosX(std::max(0.0f, (w - tw) * 0.5f));
+                ImGui::TextDisabled("%s", msg);
+            }
         }
-
-        if (ImGui::IsItemHovered() &&
-            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-        {
-            m_editingIndex = i;
-            m_editKey = b.glfwKey;
-            m_waitingForKey = false;
-
-            ImGui::OpenPopup("EditBindingPopup");
-        }
-
-        ImGui::SameLine(8.0f);
-        ImGui::Text("%s", b.action.c_str());
-
-        ImGui::SameLine(colW);
-
-        ImGui::TextColored(
-            ImVec4(0.44f, 0.70f, 1.0f, 1.0f),
-            "%s",
-            glfwKeyName(b.glfwKey)
-        );
-
-        ImGui::PopID();
     }
-
-    if (m_bindings.empty())
-    {
-        ImGui::Spacing();
-
-        float w = ImGui::GetContentRegionAvail().x;
-        float tw = ImGui::CalcTextSize(
-            "No actions defined. Click '+ Add Action' to start."
-        ).x;
-
-        ImGui::SetCursorPosX((w - tw) * 0.5f);
-
-        ImGui::TextDisabled(
-            "No actions defined. Click '+ Add Action' to start."
-        );
-    }
-
     ImGui::EndChild();
 
+    ImGui::PopStyleVar();
     ImGui::PopStyleColor();
 }
 

@@ -2,11 +2,12 @@
 #include <Editor/Theme.h>
 #include <Editor/Scene/SceneSerializer.h>
 #include <Editor/Project/ProjectManager.h>
+#include <Editor/Project/ProjectSettings.h>
 #include <Core/Services.h>
 #include <Core/Components.h>
 #include <Platform/Window.h>
-#include <Physics/Components/RigidBody2D.h>
-#include <World/Components/Tilemap2D.h>
+#include <Physics/Components.h>
+#include <World/Components.h>
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
@@ -701,6 +702,11 @@ void ScenePanel::drawSceneToolBar()
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Show rigid body colliders as debug boxes/circles");
 
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::Checkbox("Camera", &m_showCameraBounds);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Show camera viewport and boundary outlines");
+
     ImGui::SameLine(0.0f, 20.0f);
     if (ImGui::Button("New Scene"))
         NewScene();
@@ -711,6 +717,8 @@ void ScenePanel::drawSceneToolBar()
     {
         ImGui::BeginDisabled();
         ImGui::Button("Building...");
+        ImGui::SameLine();
+        ImGui::Button("Compiling...");
         ImGui::EndDisabled();
     }
     else
@@ -721,6 +729,9 @@ void ScenePanel::drawSceneToolBar()
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         if (ImGui::Button("Build & Run"))
             buildAndRunGame();
+        ImGui::SameLine();
+        if (ImGui::Button("Compile Scripts"))
+            BuildScriptsNow();
         ImGui::PopStyleColor(4);
     }
 
@@ -737,9 +748,9 @@ void ScenePanel::drawSceneToolBar()
 
 void ScenePanel::drawGrid()
 {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2      origin = ImGui::GetItemRectMin();
-    ImVec2      size = ImGui::GetItemRectSize();
+    ImDrawList* dl      = ImGui::GetWindowDrawList();
+    ImVec2      origin  = ImGui::GetItemRectMin();
+    ImVec2      size    = ImGui::GetItemRectSize();
 
     float   zoom = m_editorCamera.GetZoom();
     Vector2 off = m_editorCamera.GetOffset();
@@ -823,7 +834,8 @@ void ScenePanel::drawSceneViewport()
     if (m_showGrid && m_vpWidth > 0 && m_vpHeight > 0)
         drawGrid();
 
-    DrawViewOutlines(imgMin, imgSize);
+    if (m_showCameraBounds)
+        DrawViewOutlines(imgMin, imgSize);
 }
 
 void ScenePanel::panEditorCamera(float dx, float dy)
@@ -860,6 +872,34 @@ void ScenePanel::onTabChanged(int index)
         m_ecsRef->DeleteAllEntities();
         tab.scene->GetEntities().clear();
     }
+}
+
+bool ScenePanel::resolveSceneCamera(Vector2& outPos, float& outZoom)
+{
+    if (!m_ctxRef->activeSceneRef || !m_ecsRef) return false;
+
+    EntityID chosen   = INVALID_ENTITY;
+    EntityID firstAny = INVALID_ENTITY;
+
+    for (const auto& entity : m_ctxRef->activeSceneRef->GetEntities())
+    {
+        const EntityID id = static_cast<EntityID>(entity.id);
+        const Camera2D* cam = m_ecsRef->GetComponent<Camera2D>(id);
+        if (!cam) continue;
+
+        if (firstAny == INVALID_ENTITY) firstAny = id;
+        if (cam->isMain) { chosen = id; break; }
+    }
+    if (chosen == INVALID_ENTITY) chosen = firstAny;
+    if (chosen == INVALID_ENTITY) return false;
+
+    const Camera2D* cam         = m_ecsRef->GetComponent<Camera2D>(chosen);
+    const WorldTransform2D* wt  = m_ecsRef->GetComponent<WorldTransform2D>(chosen);
+    const Transform2D* t        = m_ecsRef->GetComponent<Transform2D>(chosen);
+
+    outZoom = cam->GetZoom();
+    outPos = wt ? wt->position : (t ? t->position : cam->GetOffset());
+    return outZoom > 0.0f && std::isfinite(outZoom);
 }
 
 ScenePanel::ScenePanel(EditorContext* ctx)
@@ -1060,8 +1100,9 @@ void ScenePanel::DrawGizmo()
     ECS* ecs = Services::Fetch<ECS>();
     EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
 
-    Transform2D* transform = ecs->GetComponent<Transform2D>(entity);
-    if (!transform) return;
+    WorldTransform2D* world = ecs->GetComponent<WorldTransform2D>(entity);
+    Transform2D* local = ecs->GetComponent<Transform2D>(entity);
+    if (!world || !local) return;
 
     // Set ImGuizmo rect to match viewport
     ImVec2 viewportMin = ImGui::GetItemRectMin();
@@ -1098,10 +1139,10 @@ void ScenePanel::DrawGizmo()
         0,0,0,1
     };
 
-    // Build entity transform matrix
-    float translation[3] = { transform->position.x, transform->position.y, 0.0f };
-    float rotation[3] = { 0.0f, 0.0f, transform->rotation };
-    float scale[3] = { transform->scale.x, transform->scale.y, 1.0f };
+    // Build entity transform matrix from WorldTransform2D
+    float translation[3] = { world->position.x, world->position.y, 0.0f };
+    float rotation[3] = { 0.0f, 0.0f, world->rotation };
+    float scale[3] = { world->scale.x, world->scale.y, 1.0f };
 
     float matrix[16];
     ImGuizmo::RecomposeMatrixFromComponents(translation, rotation, scale, matrix);
@@ -1109,25 +1150,67 @@ void ScenePanel::DrawGizmo()
     // Draw gizmo
     ImGuizmo::Manipulate(view, proj, m_gizmoOp, m_gizmoMode, matrix);
 
-    // If gizmo was used, update component
+    // If gizmo was used, convert world delta/values back to local Transform2D
     if (ImGuizmo::IsUsing())
     {
         float newT[3], newR[3], newS[3];
         ImGuizmo::DecomposeMatrixToComponents(matrix, newT, newR, newS);
 
+        const WorldTransform2D* parentWorld = nullptr;
+        if (!ecs->HasComponent<RigidBody2D>(entity))
+        {
+            if (const Parent* parent = ecs->GetComponent<Parent>(entity))
+            {
+                if (ecs->EntityExists(parent->id) && ecs->HasComponent<Transform2D>(parent->id))
+                    parentWorld = ecs->GetComponent<WorldTransform2D>(parent->id);
+            }
+        }
+
         if (m_gizmoOp == ImGuizmo::TRANSLATE)
         {
-            transform->position.x = newT[0];
-            transform->position.y = newT[1];
+            world->position.x = newT[0];
+            world->position.y = newT[1];
+
+            if (parentWorld)
+            {
+                const float dx = newT[0] - parentWorld->position.x;
+                const float dy = newT[1] - parentWorld->position.y;
+                const float radians = parentWorld->rotation * (3.14159265358979323846f / 180.0f);
+                const float cosR = std::cos(radians);
+                const float sinR = std::sin(radians);
+                const float unrotX = dx * cosR + dy * sinR;
+                const float unrotY = -dx * sinR + dy * cosR;
+                local->position.x = (std::abs(parentWorld->scale.x) > 1e-6f) ? (unrotX / parentWorld->scale.x) : 0.0f;
+                local->position.y = (std::abs(parentWorld->scale.y) > 1e-6f) ? (unrotY / parentWorld->scale.y) : 0.0f;
+            }
+            else
+            {
+                local->position.x = newT[0];
+                local->position.y = newT[1];
+            }
         }
         else if (m_gizmoOp == ImGuizmo::ROTATE)
         {
-            transform->rotation = newR[2];
+            world->rotation = newR[2];
+            local->rotation = parentWorld ? (newR[2] - parentWorld->rotation) : newR[2];
         }
         else if (m_gizmoOp == ImGuizmo::SCALE)
         {
-            transform->scale.x = newS[0];
-            transform->scale.y = newS[1];
+            world->scale.x = newS[0];
+            world->scale.y = newS[1];
+
+            if (parentWorld)
+            {
+                if (std::abs(parentWorld->scale.x) > 1e-6f)
+                    local->scale.x = newS[0] / parentWorld->scale.x;
+                if (std::abs(parentWorld->scale.y) > 1e-6f)
+                    local->scale.y = newS[1] / parentWorld->scale.y;
+            }
+            else
+            {
+                local->scale.x = newS[0];
+                local->scale.y = newS[1];
+            }
         }
 
         if (m_ctxRef->scenePanelRef)
@@ -1244,12 +1327,16 @@ void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)
 
 void ScenePanel::DrawViewOutlines(ImVec2 imgMin, ImVec2 imgSize)
 {
-    // Fixed runtime game resolution
-    constexpr float gameWidth = 1280.0f;
-    constexpr float gameHeight = 720.0f;
+    float gameWidth = 1280.0f;
+    float gameHeight = 720.0f;
+    if (ProjectSettings* ps = Services::Fetch<ProjectSettings>(); ps && ps->IsLoaded())
+    {
+        gameWidth = (float)std::max(1, ps->Window().width);
+        gameHeight = (float)std::max(1, ps->Window().height);
+    }
 
     // Editor camera
-    const float editorZoom = m_editorCamera.GetZoom();
+    const float   editorZoom = m_editorCamera.GetZoom();
     const Vector2 editorOffset = m_editorCamera.GetOffset();
 
     if (editorZoom <= 0.0f || !std::isfinite(editorZoom))
@@ -1264,53 +1351,75 @@ void ScenePanel::DrawViewOutlines(ImVec2 imgMin, ImVec2 imgSize)
         };
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-
     dl->PushClipRect(
         imgMin,
         ImVec2(imgMin.x + imgSize.x, imgMin.y + imgSize.y),
         true
     );
 
-    bool drewMainCamera = false;
-
-    // Find the scene's main camera
+    // Draw camera boundaries for the active scene camera (or any selected camera)
     if (m_ctxRef->activeSceneRef && m_ecsRef)
     {
+        EntityID chosen = INVALID_ENTITY;
+        EntityID firstAny = INVALID_ENTITY;
         for (const auto& entity : m_ctxRef->activeSceneRef->GetEntities())
         {
-            auto* camera = m_ecsRef->GetComponent<decltype(m_editorCamera)>(
-                static_cast<EntityID>(entity.id)
-            );
+            const EntityID id = static_cast<EntityID>(entity.id);
+            const Camera2D* cam = m_ecsRef->GetComponent<Camera2D>(id);
+            if (!cam) continue;
+            if (firstAny == INVALID_ENTITY) firstAny = id;
+            if (cam->isMain) { chosen = id; break; }
+        }
+        if (chosen == INVALID_ENTITY) chosen = firstAny;
 
-            if (!camera || !camera->isMain)
-                continue;
+        if (chosen != INVALID_ENTITY)
+        {
+            if (const Camera2D* cam = m_ecsRef->GetComponent<Camera2D>(chosen))
+            {
+                const auto& b = cam->GetBoundaries();
+                const float visLeft = editorOffset.x;
+                const float visRight = editorOffset.x + imgSize.x / editorZoom;
+                const float visTop = editorOffset.y;
+                const float visBottom = editorOffset.y + imgSize.y / editorZoom;
 
-            const float zoom = camera->GetZoom();
+                const float spanLeft = std::isfinite(b[0]) ? b[0] : visLeft;
+                const float spanRight = std::isfinite(b[1]) ? b[1] : visRight;
+                const float spanTop = std::isfinite(b[2]) ? b[2] : visTop;
+                const float spanBottom = std::isfinite(b[3]) ? b[3] : visBottom;
 
-            if (zoom <= 0.0f || !std::isfinite(zoom))
-                continue;
-
-            const Vector2 offset = camera->GetOffset();
-
-            // Camera's visible world dimensions
-            const float width = gameWidth / zoom;
-            const float height = gameHeight / zoom;
-
-            dl->AddRect(
-                toScreen(offset.x, offset.y),
-                toScreen(offset.x + width, offset.y + height),
-                IM_COL32(100, 220, 255, 210),
-                0.0f, 0, 2.0f
-            );
-
-            drewMainCamera = true;
-            break;
+                const ImU32 boundCol = IM_COL32(255, 175, 60, 210);
+                if (std::isfinite(b[0]))
+                    dl->AddLine(toScreen(b[0], spanTop), toScreen(b[0], spanBottom), boundCol, 2.0f);
+                if (std::isfinite(b[1]))
+                    dl->AddLine(toScreen(b[1], spanTop), toScreen(b[1], spanBottom), boundCol, 2.0f);
+                if (std::isfinite(b[2]))
+                    dl->AddLine(toScreen(spanLeft, b[2]), toScreen(spanRight, b[2]), boundCol, 2.0f);
+                if (std::isfinite(b[3]))
+                    dl->AddLine(toScreen(spanLeft, b[3]), toScreen(spanRight, b[3]), boundCol, 2.0f);
+            }
         }
     }
 
-    // Default game boundary
-    if (!drewMainCamera)
+    // The scene camera's view
+    Vector2 camPos{};
+    float   camZoom = 1.0f;
+    const bool hasCamera = resolveSceneCamera(camPos, camZoom);
+
+    if (hasCamera)
     {
+        const float width = gameWidth / camZoom;
+        const float height = gameHeight / camZoom;
+
+        dl->AddRect(
+            toScreen(camPos.x, camPos.y),
+            toScreen(camPos.x + width, camPos.y + height),
+            IM_COL32(100, 220, 255, 210),
+            0.0f, 0, 2.0f
+        );
+    }
+    else
+    {
+        // No camera in the scene
         dl->AddRect(
             toScreen(0.0f, 0.0f),
             toScreen(gameWidth, gameHeight),

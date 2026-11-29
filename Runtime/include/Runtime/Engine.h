@@ -17,8 +17,8 @@ namespace Nova
 		void Update();
 		void Close();
 
-		void UpdateEditorGame(double dt);
-		void RenderEditorFrame(unsigned int targetFBO, int vpWidth, int vpHeight);
+		void UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight);
+		void ConfigureWindow(int width, int height, int windowMode, bool resizable, int stretchMode);
 
 	private:
 		void renderApplication();
@@ -34,6 +34,10 @@ namespace Nova
 
 		bool          m_running = true;
 		float         m_deltaTime = 0;
+
+		int           m_baseWidth = 1280;
+		int           m_baseHeight = 720;
+		int           m_stretchMode = 0; // 0 = Disabled, 1 = Stretch, 2 = Keep Aspect
 	};
 }
 

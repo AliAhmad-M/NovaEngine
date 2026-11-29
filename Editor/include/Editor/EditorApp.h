@@ -16,6 +16,7 @@
 #include <Editor/Panels/ScenePanel.h>
 #include <Editor/Scene/SceneSerializer.h>
 #include <Editor/Panels/InputMapPanel.h>
+#include <Editor/Panels/ProjectSettingsPanel.h>
 #include <Editor/Panels/ConsolePanel.h>
 
 namespace Nova::Editor 
@@ -57,6 +58,8 @@ namespace Nova::Editor
         bool m_projectOpening = false;
         bool m_openSceneRequested = false;
         bool m_showInputMap = false;
+        bool m_showPhysicsSettings = false;
+        bool m_showResolutionSettings = false;
         bool m_openScenePicker = false;
         double m_lastFrameTime    = 0.0;
 
@@ -83,7 +86,8 @@ namespace Nova::Editor
         static constexpr float kInspectorWidthRatio = 0.22f;
         static constexpr float kAssetBrowserHeightRatio = 0.28f;
 
-        std::unique_ptr<InputMapPanel>     m_inputMapPanel;
+        std::unique_ptr<InputMapPanel>        m_inputMapPanel;
+        std::unique_ptr<ProjectSettingsPanel> m_projectSettingsPanel;
         std::unique_ptr<AssetBrowserPanel> m_assetBrowserPanel;
         std::unique_ptr<HierarchyPanel>    m_hierarchyPanel;
         std::unique_ptr<InspectorPanel>    m_inspectorPanel;

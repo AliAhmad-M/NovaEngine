@@ -21,19 +21,20 @@ namespace Nova
     struct RigidBody2D
     {
     public:
-        b2BodyId  body = b2_nullBodyId;
+        b2BodyId  body    = b2_nullBodyId;
         b2ShapeId fixture = b2_nullShapeId;
 
         Vector2 centerOffset;
-        Vector2 normal = Vector2::ZERO;
+        Vector2 normal   = Vector2::ZERO;
         bool isColliding = false;
 
-        Vector2 moveVelocity = Vector2::ZERO;
+        Vector2 moveVelocity  = Vector2::ZERO;
         Vector2 slideVelocity = Vector2::ZERO;
-        bool moveRequested = false;
+        bool moveRequested    = false;
 
         Vector2 lastSyncedPosition;
-        float   lastSyncedRotation = 0.0f;
+        float   lastSyncedRotation  = 0.0f;
+        Vector2 lastSyncedScale     = Vector2(1.0f, 1.0f);
 
         /**
          * @brief Creates a circular physics body
@@ -538,25 +539,15 @@ namespace Nova
                     0.5f);
             }
 
-            // 0 = Static, 1 = Dynamic, 2 = Kinematic
-            int typeIndex = static_cast<int>(m_bodyType);
-            visitor.Int("Body Type", &typeIndex);
-            visitor.ReadOnly("", "0 Static, 1 Dynamic, 2 Kinematic");
-            typeIndex = std::clamp(typeIndex, 0, 2);
-            if (typeIndex != static_cast<int>(m_bodyType))
-                SetBodyType(static_cast<RigidBodyType2D>(typeIndex));
+            static const char* bodyTypeNames[] = { "Static", "Dynamic", "Kinematic" };
+            visitor.Enum("Body Type",
+                [this] { return static_cast<int>(m_bodyType); },
+                [this](int v) { SetBodyType(static_cast<RigidBodyType2D>(std::clamp(v, 0, 2))); },
+                bodyTypeNames, 3);
 
             visitor.Bool("Sensor",
                 [this] { return IsSensor(); },
                 [this](bool v) { SetSensor(v); });
-
-            visitor.Bool("Apply Gravity",
-                [this] { return ApplyGravity(); },
-                [this](bool v) { SetApplyGravity(v); });
-
-            visitor.Float("Density",
-                [this] { return GetDensity(); },
-                [this](float v) { SetDensity(v); });
 
             visitor.Float("Restitution",
                 [this] { return GetRestitution(); },
@@ -568,17 +559,28 @@ namespace Nova
                 [this](float v) { SetFriction(v); },
                 0.01f, 0.0f, 1.0f);
 
-            visitor.Bool("Lock Rotation",
-                [this] { return LockRotation(); },
-                [this](bool v) { SetLockRotation(v); });
+            visitor.Disabled(!IsDynamic(), [&]()
+                {
+                    visitor.Bool("Apply Gravity",
+                        [this] { return ApplyGravity(); },
+                        [this](bool v) { SetApplyGravity(v); });
 
-            visitor.Float("Linear Damping",
-                [this] { return GetLinearDamping(); },
-                [this](float v) { SetLinearDamping(v); });
+                    visitor.Float("Density",
+                        [this] { return GetDensity(); },
+                        [this](float v) { SetDensity(v); });
 
-            visitor.Float("Angular Damping",
-                [this] { return GetAngularDamping(); },
-                [this](float v) { SetAngularDamping(v); });
+                    visitor.Bool("Lock Rotation",
+                        [this] { return LockRotation(); },
+                        [this](bool v) { SetLockRotation(v); });
+
+                    visitor.Float("Linear Damping",
+                        [this] { return GetLinearDamping(); },
+                        [this](float v) { SetLinearDamping(v); });
+
+                    visitor.Float("Angular Damping",
+                        [this] { return GetAngularDamping(); },
+                        [this](float v) { SetAngularDamping(v); });
+                });
         }
 
     private:

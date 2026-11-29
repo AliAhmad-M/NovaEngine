@@ -9,7 +9,7 @@ namespace Nova
 	{
 		CameraSystem2D();
 		void Update(float dt = 0.0f) override;
-		void OnEntityAdded(EntityID e) override {}
+		void OnEntityAdded(EntityID e)	override {}
 		void OnEntityRemoved(EntityID e) override {}
 		void OnAllEntitiesRemoved() override {}
 

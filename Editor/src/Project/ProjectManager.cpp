@@ -136,17 +136,20 @@ endif()
 static const char* kMainTemplate = R"CPP(
 #include <Runtime/Engine.h>
 #include <Core/Services.h>
+#include <Core/ECS/ECS.h>
+#include <Physics/Systems/RigidBodySystem2D.h>
 #include <Platform/InputMap.h>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
 using namespace Nova;
 
 // Applies settings.json to engine
-static void LoadProjectSettings(const std::filesystem::path& file)
+static void LoadProjectSettings(Engine& runtime, const std::filesystem::path& file)
 {
     std::ifstream f(file);
     if (!f) 
@@ -156,23 +159,49 @@ static void LoadProjectSettings(const std::filesystem::path& file)
     if (root.is_discarded() || !root.is_object())
         return;
 
-    InputMap* input = Services::Fetch<InputMap>();
-    if (!input)
-        return;
-
-    auto it = root.find("input");
-    if (it == root.end() || !it->is_object() || !it->contains("bindings"))
-        return;
-
-    input->ClearBindings();
-    for (const auto& e : (*it)["bindings"])
+    if (auto it = root.find("input"); it != root.end() && it->is_object() && it->contains("bindings"))
     {
-        if (e.is_object() &&
-            e.contains("action") && e["action"].is_string() &&
-            e.contains("key")    && e["key"].is_number_integer())
+        if (InputMap* input = Services::Fetch<InputMap>())
         {
-            input->Bind(e["action"].get<std::string>(), e["key"].get<int>());
+            input->ClearBindings();
+            for (const auto& e : (*it)["bindings"])
+            {
+                if (e.is_object() &&
+                    e.contains("action") && e["action"].is_string() &&
+                    e.contains("key")    && e["key"].is_number_integer())
+                {
+                    input->Bind(e["action"].get<std::string>(), e["key"].get<int>());
+                }
+            }
         }
+    }
+
+    if (auto it = root.find("physics"); it != root.end() && it->is_object())
+    {
+        if (ECS* ecs = Services::Fetch<ECS>())
+        {
+            if (auto phys = ecs->GetSystem<RigidBodySystem2D>())
+            {
+                const auto& p = *it;
+                float gx = p.value("gravityX", 0.0f);
+                float gy = p.value("gravityY", 9.81f);
+                phys->SetGravity(Vector2(gx, gy));
+                phys->SetSubStepCount(p.value("subStepCount", 4));
+                phys->SetEnableSleeping(p.value("enableSleeping", true));
+                phys->SetEnableContinuous(p.value("enableContinuous", true));
+            }
+        }
+    }
+
+    if (auto it = root.find("window"); it != root.end() && it->is_object())
+    {
+        const auto& w = *it;
+        int width = std::max(1, w.value("width", 1280));
+        int height = std::max(1, w.value("height", 720));
+        int windowMode = std::clamp(w.value("windowMode", 0), 0, 2);
+        bool resizable = w.value("resizable", true);
+        int stretchMode = std::clamp(w.value("stretchMode", 0), 0, 2);
+        runtime.ConfigureWindow(width, height, windowMode, resizable, stretchMode);
     }
 }
 
@@ -182,7 +211,7 @@ int main()
 
     runtime.Init();
 
-    LoadProjectSettings(std::filesystem::path(PROJECT_DIR) / "settings.json");
+    LoadProjectSettings(runtime, std::filesystem::path(PROJECT_DIR) / "settings.json");
 
     SceneManager* sceneManager =
         Services::Fetch<SceneManager>();

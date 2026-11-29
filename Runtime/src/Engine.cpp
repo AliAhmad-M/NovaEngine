@@ -14,6 +14,7 @@
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
 
+#include <algorithm>
 #include <thread>
 
 using namespace Nova;
@@ -51,10 +52,51 @@ bool Engine::Init()
     return true;
 }
 
+void Engine::ConfigureWindow(int width, int height, int windowMode, bool resizable, int stretchMode)
+{
+    m_baseWidth = std::max(1, width);
+    m_baseHeight = std::max(1, height);
+    m_stretchMode = std::clamp(stretchMode, 0, 2);
+
+    m_window.SetResizable(resizable);
+    m_window.SetWindowMode(windowMode, m_baseWidth, m_baseHeight);
+}
+
 void Engine::renderApplication() 
 {
+    int fbW = m_window.GetWidth();
+    int fbH = m_window.GetHeight();
+    m_window.GetFramebufferSize(&fbW, &fbH);
+    fbW = std::max(1, fbW);
+    fbH = std::max(1, fbH);
+
+    float projW = (float)m_window.GetWidth();
+    float projH = (float)m_window.GetHeight();
+
+    if (m_stretchMode == 1) // Stretch
+    {
+        glViewport(0, 0, fbW, fbH);
+        projW = (float)m_baseWidth;
+        projH = (float)m_baseHeight;
+    }
+    else if (m_stretchMode == 2) // Keep Aspect
+    {
+        float scale = std::min((float)fbW / (float)m_baseWidth, (float)fbH / (float)m_baseHeight);
+        int vpW = std::max(1, (int)(m_baseWidth * scale));
+        int vpH = std::max(1, (int)(m_baseHeight * scale));
+        int vpX = (fbW - vpW) / 2;
+        int vpY = (fbH - vpH) / 2;
+        glViewport(vpX, vpY, vpW, vpH);
+        projW = (float)m_baseWidth;
+        projH = (float)m_baseHeight;
+    }
+    else // Disabled
+    {
+        glViewport(0, 0, fbW, fbH);
+    }
+
     Matrix4x4 projection = Matrix4x4::CreateOrthographicOffCenter(
-        0, (float)m_window.GetWidth(), (float)m_window.GetHeight(), 0, -100.0f, 100.0f);
+        0, projW, projH, 0, -100.0f, 100.0f);
 
     m_renderer.Begin(projection);
         m_ecs.GetSystem<SpriteSystem2D>()->Update();
@@ -80,15 +122,20 @@ void Engine::Update()
 
         m_inputMap.Update(m_window.GetNativeWindow());
 
+        int fbW = 0, fbH = 0;
+        m_window.GetFramebufferSize(&fbW, &fbH);
+        if (fbW > 0 && fbH > 0)
+            glViewport(0, 0, fbW, fbH);
+
         glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         
         m_ecs.GetSystem<ScriptSystem>()->Update(m_deltaTime);
-		m_ecs.GetSystem<CameraSystem2D>()->Update(m_deltaTime);
 		m_ecs.GetSystem<RigidBodySystem2D>()->Update(m_deltaTime);
 		m_ecs.GetSystem<TransformSystem2D>()->Update();
 		m_ecs.GetSystem<TilemapSystem2D>()->Update(); 
 		m_ecs.GetSystem<TransformSystem2D>()->Update();
+		m_ecs.GetSystem<CameraSystem2D>()->Update(m_deltaTime);
 
         renderApplication();
 
@@ -99,40 +146,27 @@ void Engine::Update()
     }
 }
 
-void Engine::UpdateEditorGame(double dt) 
+void Engine::UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight)
 {
-    m_inputMap.Update(m_window.GetNativeWindow());
-
-    m_ecs.GetSystem<ScriptSystem>()->Update((float)dt);
-    m_ecs.GetSystem<CameraSystem2D>()->Update((float)dt);
-    m_ecs.GetSystem<RigidBodySystem2D>()->Update((float)dt);
     m_ecs.GetSystem<TransformSystem2D>()->Update();
     m_ecs.GetSystem<TilemapSystem2D>()->Update();
     m_ecs.GetSystem<TransformSystem2D>()->Update();
-}
 
-void Engine::RenderEditorFrame(unsigned int targetFBO, int vpWidth, int vpHeight)
-{
+    // Render
     glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
     glViewport(0, 0, vpWidth, vpHeight);
     glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     Matrix4x4 projection = Matrix4x4::CreateOrthographicOffCenter(
-        0.0f, (float)vpWidth,
-        (float)vpHeight, 0.0f,
-        -100.0f, 100.0f);
+        0.0f, (float)vpWidth, (float)vpHeight, 0.0f, -100.0f, 100.0f);
 
     m_renderer.Begin(projection);
-    m_ecs.GetSystem<TransformSystem2D>()->Update();
-    m_ecs.GetSystem<TilemapSystem2D>()->Update();
-    m_ecs.GetSystem<TransformSystem2D>()->Update();
     m_ecs.GetSystem<SpriteSystem2D>()->Update();
     m_renderer.Flush();
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
-
 
 void Engine::Close() 
 {

@@ -5,6 +5,7 @@
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
+#include <algorithm>
 
 using namespace Nova;
 
@@ -15,9 +16,9 @@ static const float MAX_Y_RANGE = 100000.0f;
 
 SpriteSystem2D::SpriteSystem2D()
 {
-    m_windowRef = Services::Fetch<Window>();
+    m_windowRef   = Services::Fetch<Window>();
     m_rendererRef = Services::Fetch<Renderer>();
-    m_ecsRef = Services::Fetch<ECS>();
+    m_ecsRef      = Services::Fetch<ECS>();
     m_camera2DRef = Services::Has<Camera2D>() ? Services::Fetch<Camera2D>() : nullptr;
 }
 
@@ -29,11 +30,11 @@ void SpriteSystem2D::Update(float dt)
     m_windowRef->GetSize(&windowWidth, &windowHeight);
 
     Vector2 camOffset = m_camera2DRef ? m_camera2DRef->GetOffset() : Vector2::ZERO;
-    float zoom = m_camera2DRef ? m_camera2DRef->GetZoom() : 1.0f;
+    float zoom        = m_camera2DRef ? m_camera2DRef->GetZoom() : 1.0f;
 
-    float cullLeft = camOffset.x - CAMERA_MARGIN;
-    float cullRight = camOffset.x + (windowWidth / zoom) + CAMERA_MARGIN;
-    float cullTop = camOffset.y - CAMERA_MARGIN;
+    float cullLeft   = camOffset.x - CAMERA_MARGIN;
+    float cullRight  = camOffset.x + (windowWidth / zoom) + CAMERA_MARGIN;
+    float cullTop    = camOffset.y - CAMERA_MARGIN;
     float cullBottom = camOffset.y + (windowHeight / zoom) + CAMERA_MARGIN;
 
     glClear(GL_DEPTH_BUFFER_BIT);
@@ -63,15 +64,21 @@ void SpriteSystem2D::Update(float dt)
         if (s->GetAnimation() != "none")
         {
             Sprite2DAnimationData& animData = s->animations[s->GetAnimation()];
-            size_t frameIndex = (size_t)(glfwGetTime() * animData.speed) % animData.frames.size();
-            int frame = animData.frames[frameIndex];
-
-            s->frame = frame;
-            s->src.SetCoords(
-                (float)((frame % s->hframes) * frameW),
-                (float)((frame / s->hframes) * frameH));
+            if (!animData.frames.empty())
+            {
+                size_t frameIndex = (size_t)(glfwGetTime() * animData.speed) % animData.frames.size();
+                s->frame = animData.frames[frameIndex];
+            }
         }
 
+        int hframes = std::max(s->hframes, 1);
+        int vframes = std::max(s->vframes, 1);
+        int totalFrames = hframes * vframes;
+        int frame = std::clamp(s->frame, 0, totalFrames - 1);
+
+        s->src.SetCoords(
+            (float)((frame % hframes) * frameW),
+            (float)((frame / hframes) * frameH));
         s->src.SetDimensions((float)frameW, (float)frameH);
 
         float screenX = (t->position.x - camOffset.x) * zoom;

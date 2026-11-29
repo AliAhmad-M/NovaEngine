@@ -1,5 +1,6 @@
 #include <Platform/Window.h>
 #include <Core/Debug.h>
+#include <algorithm>
 
 using namespace Nova;
 
@@ -80,4 +81,62 @@ int Window::GetHeight()
 void Window::GetSize(int* w, int* h) 
 {
     glfwGetWindowSize(m_window, w, h);
+}
+
+void Window::SetSize(int w, int h)
+{
+    if (m_window && w > 0 && h > 0)
+        glfwSetWindowSize(m_window, w, h);
+}
+
+void Window::SetResizable(bool resizable)
+{
+    if (m_window)
+        glfwSetWindowAttrib(m_window, GLFW_RESIZABLE, resizable ? GLFW_TRUE : GLFW_FALSE);
+}
+
+void Window::SetWindowMode(int mode, int windowedW, int windowedH)
+{
+    if (!m_window)
+        return;
+
+    if (mode == 1) // Fullscreen
+    {
+        GLFWmonitor* mon = glfwGetPrimaryMonitor();
+        const GLFWvidmode* vm = mon ? glfwGetVideoMode(mon) : nullptr;
+        int targetW = vm ? vm->width : windowedW;
+        int targetH = vm ? vm->height : windowedH;
+        int refresh = vm ? vm->refreshRate : GLFW_DONT_CARE;
+        glfwSetWindowMonitor(m_window, mon, 0, 0, targetW, targetH, refresh);
+    }
+    else if (mode == 2) // Borderless Fullscreen
+    {
+        GLFWmonitor* mon = glfwGetPrimaryMonitor();
+        const GLFWvidmode* vm = mon ? glfwGetVideoMode(mon) : nullptr;
+        int targetW = vm ? vm->width : windowedW;
+        int targetH = vm ? vm->height : windowedH;
+        glfwSetWindowAttrib(m_window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowMonitor(m_window, nullptr, 0, 0, targetW, targetH, GLFW_DONT_CARE);
+    }
+    else // Windowed
+    {
+        glfwSetWindowAttrib(m_window, GLFW_DECORATED, GLFW_TRUE);
+        int posX = 100;
+        int posY = 100;
+        if (GLFWmonitor* mon = glfwGetPrimaryMonitor())
+        {
+            if (const GLFWvidmode* vm = glfwGetVideoMode(mon))
+            {
+                posX = std::max(0, (vm->width - windowedW) / 2);
+                posY = std::max(30, (vm->height - windowedH) / 2);
+            }
+        }
+        glfwSetWindowMonitor(m_window, nullptr, posX, posY, windowedW, windowedH, GLFW_DONT_CARE);
+    }
+}
+
+void Window::GetFramebufferSize(int* w, int* h)
+{
+    if (m_window)
+        glfwGetFramebufferSize(m_window, w, h);
 }

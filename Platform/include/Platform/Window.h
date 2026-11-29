@@ -64,6 +64,11 @@ namespace Nova
          */
         void GetSize(int* w, int* h);
 
+        void SetSize(int w, int h);
+        void SetResizable(bool resizable);
+        void SetWindowMode(int mode, int windowedW, int windowedH);
+        void GetFramebufferSize(int* w, int* h);
+
     private:
         GLFWwindow* m_window = nullptr;
     };

@@ -9,7 +9,7 @@ namespace Nova::Editor
     {
     public:
         ProjectLauncher();
-        void Draw(ProjectManager& pm, const std::function<void(const std::string&)>& onOpen);
+        void Draw(ProjectManager& pm, const std::function<void(const std::string&)>& onOpen, bool isOpening = false);
         void SetError(const std::string& e) { m_error = e; }
 
     private:

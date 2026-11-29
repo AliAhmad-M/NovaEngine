@@ -50,7 +50,10 @@ namespace Nova::Editor
         struct KeyEntry { const char* name; int code; };
         static const KeyEntry s_keys[];
 
-        bool m_waitingForKey = false;
+        bool    m_waitingForKey = false;
+        bool    m_openAddPopup = false;
+        bool    m_openEditPopup = false;
+        char    m_filter[64] = {};
 
         int m_newKey = -1;
         int m_editKey = -1;

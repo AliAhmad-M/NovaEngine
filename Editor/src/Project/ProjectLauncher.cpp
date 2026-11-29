@@ -308,9 +308,21 @@ namespace
     {
         const ImVec2 c((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
 
-        dl->AddRectFilled(ImVec2(c.x - 3.5f, c.y - 8.0f), ImVec2(c.x + 3.5f, c.y - 2.0f), col, 1.5f);
-        dl->AddLine(ImVec2(c.x - 6.0f, c.y - 1.5f), ImVec2(c.x + 6.0f, c.y - 1.5f), col, 2.0f);
-        dl->AddLine(ImVec2(c.x, c.y - 1.0f), ImVec2(c.x, c.y + 7.0f), col, 1.6f);
+        // 45-degree tilted pushpin/thumbtack vector graphic
+        constexpr float k = 0.70710678f;
+        auto pt = [&](float u, float v) -> ImVec2
+        {
+            return ImVec2(c.x + (u + v) * k, c.y + (-u + v) * k);
+        };
+
+        // Top cap
+        dl->AddQuadFilled(pt(8.0f, -3.4f), pt(8.0f, 3.4f), pt(6.2f, 3.4f), pt(6.2f, -3.4f), col);
+        // Tapered body
+        dl->AddQuadFilled(pt(6.2f, -2.1f), pt(6.2f, 2.1f), pt(1.4f, 2.7f), pt(1.4f, -2.7f), col);
+        // Collar / flange
+        dl->AddQuadFilled(pt(1.4f, -5.0f), pt(1.4f, 5.0f), pt(-0.3f, 5.0f), pt(-0.3f, -5.0f), col);
+        // Sharp needle
+        dl->AddTriangleFilled(pt(-0.3f, -0.9f), pt(-0.3f, 0.9f), pt(-7.5f, 0.0f), col);
     }
 
     void DrawDotsIcon(ImDrawList* dl, const ImVec2& min, const ImVec2& max, ImU32 col)
@@ -342,7 +354,8 @@ ProjectLauncher::ProjectLauncher()
 
 void ProjectLauncher::Draw(
     ProjectManager& pm,
-    const std::function<void(const std::string&)>& onOpen)
+    const std::function<void(const std::string&)>& onOpen,
+    bool isOpening)
 {
     ImGuiViewport* vp = ImGui::GetMainViewport();
 
@@ -365,6 +378,9 @@ void ProjectLauncher::Draw(
 
     ImGui::Begin("##Launcher", nullptr, flags);
     ImGui::PopStyleVar(3);
+
+    if (isOpening)
+        ImGui::BeginDisabled();
 
     ImDrawList* wdl = ImGui::GetWindowDrawList();
     ImFont* bold = BoldFont();
@@ -559,7 +575,7 @@ void ProjectLauncher::Draw(
 
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
             const ImVec2 p1(p0.x + size.x, p0.y + size.y);
-            const bool over = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p0, p1);
+            const bool over = !isOpening && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p0, p1);
 
             if (over)
             {
@@ -615,7 +631,7 @@ void ProjectLauncher::Draw(
             const ImVec2 menuMin(p1.x - 6.0f - hit, p0.y + 6.0f);
             const ImVec2 menuMax(menuMin.x + hit, menuMin.y + hit);
 
-            const bool overCard = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p0, p1);
+            const bool overCard = !isOpening && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p0, p1);
             const bool overPin = overCard && ImGui::IsMouseHoveringRect(pinMin, pinMax);
             const bool overMenu = overCard && ImGui::IsMouseHoveringRect(menuMin, menuMax);
             const bool selected = (m_selected == e.path);
@@ -1074,45 +1090,51 @@ void ProjectLauncher::Draw(
         ImGui::EndPopup();
     }
 
+    if (isOpening)
+        ImGui::EndDisabled();
+
     ImGui::End();
 
     // Apply changes
-    if (pinRequested)
-        pm.SetPinned(pinPath, pinValue);
-
-    if (!toForget.empty())
+    if (!isOpening)
     {
-        if (m_selected == toForget)
-            m_selected.clear();
+        if (pinRequested)
+            pm.SetPinned(pinPath, pinValue);
 
-        pm.Forget(toForget);
-    }
-
-    if (!toOpen.empty())
-    {
-        const std::string target = NormalizePath(toOpen);
-        std::vector<std::string> existingEntries;
-
-        for (const auto& entry : pm.Recent())
+        if (!toForget.empty())
         {
-            if (NormalizePath(entry.path) == target)
-                existingEntries.push_back(entry.path);
+            if (m_selected == toForget)
+                m_selected.clear();
+
+            pm.Forget(toForget);
         }
 
-        // Remove the existing matching entries
-        bool wasPinned = false;
-        for (const auto& entry : pm.Recent())
+        if (!toOpen.empty())
         {
-            if (NormalizePath(entry.path) == target && entry.pinned)
-                wasPinned = true;
+            const std::string target = NormalizePath(toOpen);
+            std::vector<std::string> existingEntries;
+
+            for (const auto& entry : pm.Recent())
+            {
+                if (NormalizePath(entry.path) == target)
+                    existingEntries.push_back(entry.path);
+            }
+
+            // Remove the existing matching entries
+            bool wasPinned = false;
+            for (const auto& entry : pm.Recent())
+            {
+                if (NormalizePath(entry.path) == target && entry.pinned)
+                    wasPinned = true;
+            }
+
+            for (const auto& path : existingEntries)
+                pm.Forget(path);
+
+            onOpen(toOpen);
+
+            if (wasPinned && pm.HasProject())
+                pm.SetPinned(pm.Current().root.string(), true);
         }
-
-        for (const auto& path : existingEntries)
-            pm.Forget(path);
-
-        onOpen(toOpen);
-
-        if (wasPinned && pm.HasProject())
-            pm.SetPinned(pm.Current().root.string(), true);
     }
 }

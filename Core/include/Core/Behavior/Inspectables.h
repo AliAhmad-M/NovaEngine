@@ -38,6 +38,12 @@ namespace Nova
 
         virtual void Group(const char* label, std::function<void()> body) { body(); }
 
+        virtual void Enum(const char* name, int* value, const char* const* items, int itemCount) {}
+        virtual void Enum(const char* name, std::function<int()> get, std::function<void(int)> set,
+            const char* const* items, int itemCount) {}
+
+        virtual void Disabled(bool disabled, std::function<void()> body) { body(); }
+
         virtual void Button(const char* label, std::function<void()> onClick) {}
     };
 }

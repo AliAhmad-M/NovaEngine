@@ -1,5 +1,6 @@
 #pragma once
 #include <Core/Utilities/Vector2.h>
+#include <Core/Components/Transform2D.h>
 #include <Core/Behavior/Inspectables.h>
 #include <array>
 #include <algorithm>
@@ -22,6 +23,7 @@ namespace Nova
         Camera2D(bool isMain = false,
             float m_zoom = 1.0f,
             std::array<float, 4> m_boundaries = { -INFINITY, INFINITY, -INFINITY, INFINITY })
+            : isMain(isMain)
         {
             SetZoom(m_zoom);
             SetBoundaries(m_boundaries);
@@ -30,7 +32,6 @@ namespace Nova
         void ReflectFields(Inspectables& fields)
         {
             fields.Bool("Main Camera", &isMain);
-            fields.Vec2("Offset", [this] { return GetOffset(); }, [this](Vector2 v) { SetOffset(v); });
 
             fields.Header("View");
             fields.Float("Zoom", [this] { return GetZoom(); }, [this](float v) { SetZoom(v); }, 0.01f);
@@ -87,16 +88,19 @@ namespace Nova
             float boundaryWidth = right - left;
             float boundaryHeight = down - up;
 
+            const float viewWidth = (float)m_width / m_zoom;
+            const float viewHeight = (float)m_height / m_zoom;
+
             // Make sure boundaries are not less than viewport size
-            if (boundaryWidth < (float)m_width)
+            if (boundaryWidth < viewWidth)
             {
-                float padding = ((float)m_width - boundaryWidth) * 0.5f;
+                float padding = (viewWidth - boundaryWidth) * 0.5f;
                 left -= padding;
                 right += padding;
             }
-            if (boundaryHeight < (float)m_height)
+            if (boundaryHeight < viewHeight)
             {
-                float padding = ((float)m_height - boundaryHeight) * 0.5f;
+                float padding = (viewHeight - boundaryHeight) * 0.5f;
                 up -= padding;
                 down += padding;
             }
@@ -119,10 +123,13 @@ namespace Nova
          */
         void SetOffset(const Vector2& newOffset)
         {
+            const float viewWidth = (float)m_width / m_zoom;
+            const float viewHeight = (float)m_height / m_zoom;
+
             float cameraLeft = newOffset.x;
-            float cameraRight = newOffset.x + (float)m_width;
+            float cameraRight = newOffset.x + viewWidth;
             float cameraTop = newOffset.y;
-            float cameraBottom = newOffset.y + (float)m_height;
+            float cameraBottom = newOffset.y + viewHeight;
 
             Vector2 clampedOffset = newOffset;
 
@@ -135,7 +142,7 @@ namespace Nova
             // Check right boundary  
             if (cameraRight > m_boundaries[1])
             {
-                clampedOffset.x = m_boundaries[1] - (float)m_width;
+                clampedOffset.x = m_boundaries[1] - viewWidth;
             }
 
             // Check top boundary
@@ -147,7 +154,7 @@ namespace Nova
             // Check bottom boundary
             if (cameraBottom > m_boundaries[3])
             {
-                clampedOffset.y = m_boundaries[3] - (float)m_height;
+                clampedOffset.y = m_boundaries[3] - viewHeight;
             }
 
             // Set the clamped offset
@@ -181,7 +188,7 @@ namespace Nova
         int m_height = 720;
 
         float m_zoom;
-        Vector2 m_offset = Vector2::ZERO;
         std::array<float, 4> m_boundaries;
+        Vector2 m_offset;
     };
 }

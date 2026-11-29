@@ -101,6 +101,7 @@ bool EditorApp::Init()
     m_assetBrowserPanel = std::make_unique<AssetBrowserPanel>(&m_ctx);
     m_scenePanel = std::make_unique<ScenePanel>(&m_ctx);
     m_inputMapPanel = std::make_unique<InputMapPanel>(&m_ctx);
+    m_projectSettingsPanel = std::make_unique<ProjectSettingsPanel>(&m_ctx);
     m_consolePanel = std::make_unique<ConsolePanel>(&m_ctx);
 
     // Initialize scene serializer
@@ -129,7 +130,7 @@ void EditorApp::Run()
             const bool opening = m_projectOpening;
 
             if (opening) ImGui::BeginDisabled();
-            m_launcher->Draw(m_projects, [this](const std::string& p) { openProject(p); });
+            m_launcher->Draw(m_projects, [this](const std::string& p) { openProject(p); }, opening);
             if (opening) ImGui::EndDisabled();
 
             if (opening)
@@ -167,6 +168,10 @@ void EditorApp::Run()
 
         if (m_showInputMap)
             m_inputMapPanel->Draw(m_showInputMap);
+        if (m_showPhysicsSettings)
+            m_projectSettingsPanel->DrawPhysics(m_showPhysicsSettings);
+        if (m_showResolutionSettings)
+            m_projectSettingsPanel->DrawResolution(m_showResolutionSettings);
 
         // Open scene
         if (m_openScenePicker)
@@ -195,7 +200,7 @@ void EditorApp::Run()
             if (vpW > 0 && vpH > 0)
             {
                 Services::Register<Camera2D>(&m_scenePanel->GetEditorCamera());
-                m_runtime.RenderEditorFrame(m_scenePanel->GetSceneFBOId(), vpW, vpH);
+                m_runtime.UpdateEditMode(m_scenePanel->GetSceneFBOId(), vpW, vpH);
             }
         }
 
@@ -440,14 +445,10 @@ void EditorApp::drawMenuBar()
             m_showInputMap = true;
 
         if (ImGui::MenuItem("Physics"))
-        {
-            // TODO: physics settings
-        }
+            m_showPhysicsSettings = true;
 
         if (ImGui::MenuItem("Resolution"))
-        {
-            // TODO: resolution settings
-        }
+            m_showResolutionSettings = true;
 
         ImGui::EndMenu();
     }
@@ -583,6 +584,7 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
 
     m_settings.Load(p.root);
     m_inputMapPanel->Reload();
+    m_projectSettingsPanel->Reload();
 
     createDefaultMainScene(p);
 

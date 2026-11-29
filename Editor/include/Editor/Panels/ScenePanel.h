@@ -82,6 +82,7 @@ namespace Nova::Editor
         void drawSceneViewport();
         void drawNoScenePlaceholder();
         void onTabChanged(int newIndex);
+        bool resolveSceneCamera(Vector2& outPos, float& outZoom);
 
         void closeScene(int index);
         void buildAndRunGame();
@@ -116,6 +117,7 @@ namespace Nova::Editor
 
         bool m_showGrid = true;
         bool m_showPhysicsDebug = true;
+        bool m_showCameraBounds = true;
         int  m_gridSize = 32;
 
         std::string         m_buildLog;

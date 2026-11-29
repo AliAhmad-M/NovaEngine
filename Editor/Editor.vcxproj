@@ -156,6 +156,7 @@
     <ClCompile Include="src\Panels\ConsolePanel.cpp" />
     <ClCompile Include="src\Panels\HierarchyPanel.cpp" />
     <ClCompile Include="src\Panels\InputMapPanel.cpp" />
+    <ClCompile Include="src\Panels\ProjectSettingsPanel.cpp" />
     <ClCompile Include="src\Panels\InspectorPanel.cpp" />
     <ClCompile Include="src\Panels\ScenePanel.cpp" />
     <ClCompile Include="src\Project\ProjectLauncher.cpp" />
@@ -174,6 +175,7 @@
     <ClInclude Include="include\Editor\Panels\ConsolePanel.h" />
     <ClInclude Include="include\Editor\Panels\HierarchyPanel.h" />
     <ClInclude Include="include\Editor\Panels\InputMapPanel.h" />
+    <ClInclude Include="include\Editor\Panels\ProjectSettingsPanel.h" />
     <ClInclude Include="include\Editor\Panels\InspectorPanel.h" />
     <ClInclude Include="include\Editor\Panels\ScenePanel.h" />
     <ClInclude Include="include\Editor\Project\ProjectLauncher.h" />

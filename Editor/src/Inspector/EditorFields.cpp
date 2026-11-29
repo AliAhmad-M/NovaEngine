@@ -380,6 +380,62 @@ void EditorFields::Group(const char* label, std::function<void()> body)
     body();
 }
 
+bool EditorFields::drawEnumWidget(int& v, const char* const* items, int itemCount)
+{
+    if (!items || itemCount <= 0)
+        return false;
+
+    v = std::clamp(v, 0, itemCount - 1);
+    pushFieldStyle();
+    bool changed = false;
+
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##v", items[v]))
+    {
+        for (int i = 0; i < itemCount; ++i)
+        {
+            const bool selected = (v == i);
+            if (ImGui::Selectable(items[i], selected))
+            {
+                v = i;
+                changed = true;
+            }
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+
+    popFieldStyle();
+    return changed;
+}
+
+void EditorFields::Enum(const char* name, int* value, const char* const* items, int itemCount)
+{
+    beginRow(name);
+    drawEnumWidget(*value, items, itemCount);
+    endRow();
+}
+
+void EditorFields::Enum(const char* name, std::function<int()> get, std::function<void(int)> set,
+    const char* const* items, int itemCount)
+{
+    beginRow(name);
+    int v = get();
+    if (drawEnumWidget(v, items, itemCount))
+        set(v);
+    endRow();
+}
+
+void EditorFields::Disabled(bool disabled, std::function<void()> body)
+{
+    if (disabled)
+        ImGui::BeginDisabled();
+    body();
+    if (disabled)
+        ImGui::EndDisabled();
+}
+
 void EditorFields::Button(const char* label, std::function<void()> onClick)
 {
     ImGui::TableNextRow();

@@ -55,6 +55,37 @@ static b2Filter makeFilter(const RigidBody2D* rb)
     return f;
 }
 
+static b2ShapeId createFixture(RigidBody2D* rb, const Transform2D* t)
+{
+    b2ShapeDef shapeDef = b2DefaultShapeDef();
+    shapeDef.density    = rb->GetDensity();
+    shapeDef.isSensor   = rb->IsSensor();
+    shapeDef.filter     = makeFilter(rb);
+
+    shapeDef.enableContactEvents = !rb->IsSensor();
+    shapeDef.enableSensorEvents  = true;
+
+    b2SurfaceMaterial material = b2DefaultSurfaceMaterial();
+    
+    material.restitution = rb->GetRestitution();
+    material.friction    = rb->GetFriction();
+    shapeDef.material    = material;
+
+    if (rb->GetShape() == Shape2D::CIRCLE)
+    {
+        b2Circle circle;
+        circle.center = { 0.0f, 0.0f };
+        circle.radius = (rb->GetRadius() * std::max(t->scale.x, t->scale.y)) / PHYSICS_PPM;
+        return b2CreateCircleShape(rb->body, &shapeDef, &circle);
+    }
+
+    float halfW = (rb->GetHalfWidth() * t->scale.x) / PHYSICS_PPM;
+    float halfH = (rb->GetHalfHeight() * t->scale.y) / PHYSICS_PPM;
+
+    b2Polygon polygon = b2MakeBox(halfW, halfH);
+    return b2CreatePolygonShape(rb->body, &shapeDef, &polygon);
+}
+
 static b2BodyType toBox2DType(RigidBodyType2D type)
 {
     switch (type)
@@ -241,6 +272,20 @@ void RigidBodySystem2D::SetGravity(const Vector2& meterPerSecSq)
     );
 }
 
+void RigidBodySystem2D::SetEnableSleeping(bool enabled)
+{
+    m_enableSleeping = enabled;
+    if (B2_IS_NON_NULL(m_worldId))
+        b2World_EnableSleeping(m_worldId, m_enableSleeping);
+}
+
+void RigidBodySystem2D::SetEnableContinuous(bool enabled)
+{
+    m_enableContinuous = enabled;
+    if (B2_IS_NON_NULL(m_worldId))
+        b2World_EnableContinuous(m_worldId, m_enableContinuous);
+}
+
 void RigidBodySystem2D::OnEntityAdded(EntityID e)
 {
     auto* t = m_ecs->GetComponent<Transform2D>(e);
@@ -257,44 +302,9 @@ void RigidBodySystem2D::OnEntityAdded(EntityID e)
     bodyDef.gravityScale = rb->ApplyGravity() ? 1.0f : 0.0f;
     bodyDef.userData = reinterpret_cast<void*>(static_cast<uintptr_t>(e));
 
-    // Initialize rigidbody ID
-    rb->body = b2CreateBody(m_worldId, &bodyDef);
-
-    // Setup shape properties
-    b2ShapeDef shapeDef = b2DefaultShapeDef();
-    shapeDef.density = rb->GetDensity();
-    shapeDef.isSensor = rb->IsSensor();
-    shapeDef.filter = makeFilter(rb);
-    shapeDef.enableContactEvents = !rb->IsSensor();
-    shapeDef.enableSensorEvents = true; // lets this shape be detected by sensors
-
-    // Setup material properties
-    b2SurfaceMaterial material = b2DefaultSurfaceMaterial();
-    material.restitution = rb->GetRestitution();
-    material.friction = rb->GetFriction();
-    shapeDef.material = material;
-
-    // Circle
-    if (rb->GetShape() == Shape2D::CIRCLE)
-    {
-        float uniformScale = std::max(t->scale.x, t->scale.y);
-
-        b2Circle circle;
-        circle.center = { 0.0f, 0.0f };
-        circle.radius = (rb->GetRadius() * uniformScale) / PHYSICS_PPM;
-
-        rb->fixture = b2CreateCircleShape(rb->body, &shapeDef, &circle);
-    }
-
-    // Box
-    else
-    {
-        float scaledHalfW = (rb->GetHalfWidth() * t->scale.x) / PHYSICS_PPM;
-        float scaledHalfH = (rb->GetHalfHeight() * t->scale.y) / PHYSICS_PPM;
-
-        b2Polygon polygon = b2MakeBox(scaledHalfW, scaledHalfH);
-        rb->fixture = b2CreatePolygonShape(rb->body, &shapeDef, &polygon);
-    }
+    // Initialize the rigidbody
+    rb->body    = b2CreateBody(m_worldId, &bodyDef);
+    rb->fixture = createFixture(rb, t);
 
     // Apply damping properties
     b2Body_SetLinearDamping(rb->body, rb->GetLinearDamping());
@@ -302,6 +312,7 @@ void RigidBodySystem2D::OnEntityAdded(EntityID e)
 
     rb->lastSyncedPosition = t->position;
     rb->lastSyncedRotation = t->rotation;
+    rb->lastSyncedScale    = t->scale;
 }
 
 void RigidBodySystem2D::OnEntityRemoved(EntityID e)
@@ -335,6 +346,8 @@ void RigidBodySystem2D::OnAllEntitiesRemoved()
 
     b2WorldDef worldDef = b2DefaultWorldDef();
     worldDef.gravity = pointToMeters(g.x, g.y);
+    worldDef.enableSleep = m_enableSleeping;
+    worldDef.enableContinuous = m_enableContinuous;
     m_worldId = b2CreateWorld(&worldDef);
 }
 
@@ -373,6 +386,15 @@ void RigidBodySystem2D::Update(float dt)
         auto* t = m_ecs->GetComponent<Transform2D>(e);
         auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
         if (!t || !rb || B2_IS_NULL(rb->body)) continue;
+
+        if (t->scale.x != rb->lastSyncedScale.x || t->scale.y != rb->lastSyncedScale.y)
+        {
+            if (B2_IS_NON_NULL(rb->fixture))
+                b2DestroyShape(rb->fixture, true);
+            rb->fixture = createFixture(rb, t);
+            rb->lastSyncedScale = t->scale;
+            TeleportEntity(e);   // the body origin depends on scale through centerOffset
+        }
 
         const bool changed =
             t->position.x != rb->lastSyncedPosition.x ||
@@ -458,7 +480,7 @@ void RigidBodySystem2D::Update(float dt)
         }
     }
 
-    b2World_Step(m_worldId, dt, 4);
+    b2World_Step(m_worldId, dt, m_subStepCount);
 
     // The kinematic bodies have reached their target
     for (EntityID e : drivenByTransform)
