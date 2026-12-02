@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/ECS/ECS.h>
+#include <Core/ThreadPool.h>
 #include <Core/Components/WorldTransform2D.h>
 #include <Platform/Window.h>
 #include <Graphics/Components/Sprite2D.h>
@@ -21,10 +22,21 @@ namespace Nova
         bool enableYSort = false;
 
     private:
+        struct TextureBucket
+        {
+            GLuint texture = 0;
+            std::vector<SpriteInstance> instances;
+        };
+
+        ThreadPool m_threadPool;
+        std::vector<std::vector<TextureBucket>> m_threadBuckets;
+
         Window* m_windowRef;
         Renderer* m_rendererRef;
         Camera2D* m_camera2DRef;
         ECS* m_ecsRef;
+
+
 
         std::vector<EntityID> m_entities;
         bool zSortingNeeded = false;

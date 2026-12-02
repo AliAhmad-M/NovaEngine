@@ -1,13 +1,12 @@
 #include <Runtime/Systems/TransformSystem2D.h>
+#include <Core/Components/Transform2D.h>
+#include <Core/Components/WorldTransform2D.h>
 #include <Core/Components/Parent.h>
 #include <Core/Debug.h>
 #include <Core/Services.h>
 #include <Physics/Components/RigidBody2D.h>
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
-#include <unordered_set>
-#include <vector>
 
 using namespace Nova;
 
@@ -33,81 +32,131 @@ TransformSystem2D::TransformSystem2D()
 {
 }
 
-void TransformSystem2D::Update(float)
+void TransformSystem2D::WarnOnce(EntityID entity, const char* reason)
 {
-    std::unordered_map<EntityID, WorldTransform2D> cache;
-    std::unordered_set<EntityID> resolving;
-    std::vector<EntityID> resolveStack;
-
-    auto warnOnce = [this](EntityID entity, const char* reason)
-    {
-        if (m_warnedEntities.insert(entity).second)
-            Debug::LogWarn("TransformSystem2D: entity %u %s", static_cast<unsigned int>(entity), reason);
-    };
-
-    auto resolve = [&](auto&& self, EntityID entity, unsigned int depth) -> WorldTransform2D
-    {
-        auto cached = cache.find(entity);
-        if (cached != cache.end()) return cached->second;
-
-        Transform2D* local = m_ecsRef->GetComponent<Transform2D>(entity);
-        if (!local) return WorldTransform2D{};
-
-        WorldTransform2D world{ local->position, local->rotation, local->scale };
-        if (depth >= 64)
-        {
-            warnOnce(entity, "exceeded the parent transform depth limit of 64");
-            cache[entity] = world;
-            return world;
-        }
-
-        if (m_ecsRef->HasComponent<RigidBody2D>(entity))
-        {
-            cache[entity] = world;
-            return world;
-        }
-
-        if (!resolving.insert(entity).second)
-        {
-            warnOnce(entity, "is part of a parent transform cycle");
-            return world;
-        }
-        resolveStack.push_back(entity);
-
-        if (Parent* parent = m_ecsRef->GetComponent<Parent>(entity))
-        {
-            if (!m_ecsRef->EntityExists(parent->id) ||
-                !m_ecsRef->HasComponent<Transform2D>(parent->id))
-            {
-                warnOnce(entity, "has a missing or invalid parent; treating it as a root");
-            }
-            else if (resolving.find(parent->id) != resolving.end())
-            {
-                auto cycleStart = std::find(resolveStack.begin(), resolveStack.end(), parent->id);
-                for (auto it = cycleStart; it != resolveStack.end(); ++it)
-                    warnOnce(*it, "is part of a parent transform cycle");
-            }
-            else
-            {
-                world = Combine(self(self, parent->id, depth + 1), *local);
-            }
-        }
-
-        resolveStack.pop_back();
-        resolving.erase(entity);
-        cache[entity] = world;
-        return world;
-    };
-
-    for (EntityID entity : entities)
-    {
-        Transform2D* local = m_ecsRef->GetComponent<Transform2D>(entity);
-        WorldTransform2D* world = m_ecsRef->GetComponent<WorldTransform2D>(entity);
-        if (!local || !world) continue;
-        *world = resolve(resolve, entity, 0);
-    }
+    if (m_warnedEntities.insert(entity).second)
+        Debug::LogWarn("TransformSystem2D: entity %u %s",
+            static_cast<unsigned int>(entity), reason);
 }
 
-void TransformSystem2D::OnEntityAdded(EntityID) {}
-void TransformSystem2D::OnEntityRemoved(EntityID e) { m_warnedEntities.erase(e); }
-void TransformSystem2D::OnAllEntitiesRemoved() { m_warnedEntities.clear(); }
+void TransformSystem2D::Update(float)
+{
+    // Frame counter
+    if (++m_frame == 0)
+    {
+        for (auto& kv : m_cache) kv.second.lastFrame = 0;
+        m_frame = 1;
+    }
+
+    for (EntityID entity : entities)
+        Resolve(entity, 0);
+}
+
+void TransformSystem2D::Resolve(EntityID entity, unsigned int depth)
+{
+    Transform2D* local = m_ecsRef->GetComponent<Transform2D>(entity);
+    WorldTransform2D* world = m_ecsRef->GetComponent<WorldTransform2D>(entity);
+    if (!local || !world) return;
+
+    CacheEntry& c = m_cache[entity];    // references stay valid even if the map rehashes
+    if (c.lastFrame == m_frame) return; // already resolved this frame
+
+    // Effective parent
+    EntityID parentId = INVALID_ENTITY;
+    if (Parent* parent = m_ecsRef->GetComponent<Parent>(entity))
+    {
+        if (!m_ecsRef->EntityExists(parent->id) ||
+            !m_ecsRef->HasComponent<Transform2D>(parent->id))
+            WarnOnce(entity, "has a missing or invalid parent; treating it as a root");
+        else
+            parentId = parent->id;
+    }
+    if (m_ecsRef->HasComponent<RigidBody2D>(entity))
+        parentId = INVALID_ENTITY;
+
+    if (c.visiting)
+    {
+        WarnOnce(entity, "is part of a parent transform cycle");
+        return;
+    }
+    c.visiting = true;
+
+    // Resolve parent chain first
+    WorldTransform2D* parentWorld = nullptr;
+    uint32_t          parentVersion = 0;
+    if (parentId != INVALID_ENTITY)
+    {
+        if (depth >= 64)
+        {
+            WarnOnce(entity, "exceeded the parent transform depth limit of 64");
+            parentId = INVALID_ENTITY;
+        }
+        else
+        {
+            Resolve(parentId, depth + 1);
+            parentWorld = m_ecsRef->GetComponent<WorldTransform2D>(parentId);
+            if (parentWorld) parentVersion = parentWorld->version;
+        }
+    }
+
+    const bool localChanged =
+        !c.valid
+        || local->position.x != c.pos.x
+        || local->position.y != c.pos.y
+        || local->rotation != c.rot
+        || local->scale.x != c.scl.x
+        || local->scale.y != c.scl.y
+        || parentId != c.parentId;
+
+    const bool parentChanged = c.valid && parentVersion != c.parentVersion;
+
+    if (localChanged || parentChanged)
+    {
+        WorldTransform2D nw;
+        if (parentWorld)
+        {
+            nw = Combine(*parentWorld, *local);
+        }
+        else
+        {
+            nw.position = local->position;
+            nw.rotation = local->rotation;
+            nw.scale = local->scale;
+        }
+
+        if (nw.position != world->position ||
+            nw.rotation != world->rotation ||
+            nw.scale != world->scale)
+        {
+            nw.version = world->version + 1;
+            *world = nw;
+        }
+
+        c.pos = local->position;
+        c.rot = local->rotation;
+        c.scl = local->scale;
+        c.parentId = parentId;
+        c.parentVersion = parentVersion;
+        c.valid = true;
+    }
+
+    c.visiting = false;
+    c.lastFrame = m_frame;
+}
+
+void TransformSystem2D::OnEntityAdded(EntityID e)
+{
+    m_cache.try_emplace(e); // allocate the cache slot
+}
+
+void TransformSystem2D::OnEntityRemoved(EntityID e)
+{
+    m_warnedEntities.erase(e);
+    m_cache.erase(e);
+}
+
+void TransformSystem2D::OnAllEntitiesRemoved()
+{
+    m_warnedEntities.clear();
+    m_cache.clear();
+}

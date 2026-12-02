@@ -170,6 +170,7 @@
     <ClInclude Include="include\Core\Services.h" />
     <ClInclude Include="include\Core\Systems.h" />
     <ClInclude Include="include\Core\Systems\ScriptSystem.h" />
+    <ClInclude Include="include\Core\ThreadPool.h" />
     <ClInclude Include="include\Core\Utilities\Color.h" />
     <ClInclude Include="include\Core\Utilities\Matrix3x2.h" />
     <ClInclude Include="include\Core\Utilities\Matrix3x3.h" />

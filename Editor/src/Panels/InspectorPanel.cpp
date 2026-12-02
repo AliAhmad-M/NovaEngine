@@ -307,21 +307,47 @@ void InspectorPanel::Draw()
         ImTextureID iconHandle = m_iconTilemap ? (ImTextureID)(intptr_t)m_iconTilemap->GetHandle() : 0;
 
 		// Open file picker (next frame) and mark dirty (this frame) when adding path
-        auto picker = [this, entity, tm](const char* id, const char* ext,
+        auto picker = [this, entity, tm, projectRoot](
+            const char*, const char* ext,
             std::function<void(const std::string&)> cb)
             {
-                m_pendingPicker = {
-                    id, ext,
-                    [this, entity, tm, cb](const std::string& picked)
-                    {
-                        Tilemap2D* cur = m_ecsRef->GetComponent<Tilemap2D>(entity);
-                        if (cur != tm) return;
+                std::string assetsDir = projectRoot.empty()
+                    ? ""
+                    : (projectRoot / "assets").string();
 
-                        cb(picked);
-                        cur->MarkRebuildNeeded();
-                    }
-                };
-            };
+                const char* title = "Select File";
+                const char* filterName = "All Files (*.*)";
+                const char* filter = "*.*";
+
+                if (ext && std::strcmp(ext, ".json") == 0)
+                {
+                    title = "Select Tilemap";
+                    filterName = "JSON Files (*.json)";
+                    filter = "*.json";
+                }
+                else if (ext && std::strcmp(ext, ".png") == 0)
+                {
+                    title = "Select Tileset Texture";
+                    filterName = "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)";
+                    filter = "*.png;*.jpg;*.jpeg;*.bmp;*.tga";
+                }
+
+                std::string picked = OpenNativeFileDialog(
+                    title, filterName, filter, assetsDir);
+
+                if (picked.empty())
+                    return;
+
+                Tilemap2D* cur = m_ecsRef->GetComponent<Tilemap2D>(entity);
+                if (cur != tm)
+                    return;
+
+                cb(picked);
+                cur->MarkRebuildNeeded();
+
+                if (m_ctxRef->scenePanelRef)
+                    m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        };
 
         drawComponent("Tilemap2D", *tm, iconHandle,
             [&] { m_ecsRef->RemoveComponent<Tilemap2D>(entity); }, picker);

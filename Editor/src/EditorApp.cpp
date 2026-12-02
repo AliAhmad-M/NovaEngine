@@ -126,7 +126,6 @@ void EditorApp::Run()
 
         if (!m_projects.HasProject() || m_projectOpening)
         {
-            // Captured once: openProject() can flip m_projectOpening inside Draw()
             const bool opening = m_projectOpening;
 
             if (opening) ImGui::BeginDisabled();

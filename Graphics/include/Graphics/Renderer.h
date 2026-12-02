@@ -2,19 +2,22 @@
 #include "Font.h"
 #include <vector>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string>
 #include <glad/glad.h>
 
 #include <Core/Utilities/Vector2.h>
 #include <Core/Utilities/Matrix4x4.h>
 #include <Core/Utilities/Color.h>
 
-namespace Nova 
+namespace Nova
 {
 
     /**
      * @brief A single vertex with position, texture coordinates, and color.
      */
-    struct Vertex 
+    struct Vertex
     {
         Vector2 position;
         Vector2 texCoord;
@@ -22,7 +25,21 @@ namespace Nova
         float depth;
     };
 
-    class Renderer 
+    /**
+     * @brief Per-sprite data submitted to the instanced renderer.
+     * UV values are floats so negative widths/heights can represent flipped sprites.
+     */
+    struct SpriteInstance
+    {
+        Vector2 position;
+        Vector2 size;
+        float u, v, uw, vh;
+        uint32_t color;
+        float rotation;
+        float depth;
+    };
+
+    class Renderer
     {
     public:
         /**
@@ -49,10 +66,18 @@ namespace Nova
          * @param tw       Texture coordinate width (normalized).
          * @param th       Texture coordinate height (normalized).
          * @param color    Tint color applied to the texture sample.
-		 * @param depth	   Depth value for sorting (lower = closer to camera).
+         * @param depth    Depth value for sorting (lower = closer to camera).
          */
         void DrawQuad(GLuint texture, Vector2 pos, Vector2 size, float rotation,
             float tx, float ty, float tw, float th, const Color& color, float depth);
+
+        /**
+         * @brief Submits a contiguous group of sprites that share one texture.
+         * @param texture OpenGL texture ID shared by all instances.
+         * @param instances Pointer to the first instance in the group.
+         * @param count Number of instances to submit.
+         */
+        void SubmitBatch(GLuint texture, const SpriteInstance* instances, size_t count);
 
         /**
          * @brief Draws a rectangle, either filled or as a wireframe outline.
@@ -94,19 +119,22 @@ namespace Nova
         void Flush();
 
     private:
-        GLuint m_vao = 0, m_vbo = 0, m_ibo = 0;
+        GLuint m_vao = 0;
+        GLuint m_quadVBO = 0;
+        GLuint m_instanceVBO = 0;
+        GLuint m_ibo = 0;
 
         GLuint m_shader = 0;
         GLuint m_whiteTexture = 0;
         GLuint m_currentTexture = 0;
 
-        std::vector<Vertex> m_vertexBatch;
+        std::vector<SpriteInstance> m_instanceBatch;
         static const size_t MAX_QUADS = 2000;
 
         // Compiles and links a vertex and fragment shader into a program.
         GLuint createShaderProgram(const char* vertexSrc, const char* fragmentSrc);
 
-        // Pushes four vertices for a quad into the batch.
+        // Pushes one quad into the instance batch.
         void pushQuad(GLuint texture, Vector2 pos, Vector2 size, float rotation,
             float tx, float ty, float tw, float th, const Color& color, float depth);
     };

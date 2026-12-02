@@ -1317,9 +1317,13 @@ void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)
         drawBody(id);
 
         if (Tilemap2D* tm = m_ecsRef->GetComponent<Tilemap2D>(id))
-            for (auto& [child, type] : tm->GetChildEntities())
-                if (type == TilemapChildType2D::RectCollider)
-                    drawBody(child);
+        {
+            for (const auto& child : tm->GetChildEntities())
+            {
+                if (child.type == TilemapChildType2D::RectCollider)
+                    drawBody(child.id);
+            }
+        }
     }
 
     dl->PopClipRect();

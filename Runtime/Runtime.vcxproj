@@ -144,6 +144,7 @@
     <ClInclude Include="include\Runtime\Scene\SceneLoader.h" />
     <ClInclude Include="include\Runtime\Scene\SceneManager.h" />
     <ClInclude Include="include\Runtime\ContentLoader.h" />
+    <ClInclude Include="include\Runtime\Systems.h" />
     <ClInclude Include="include\Runtime\Systems\TransformSystem2D.h" />
   </ItemGroup>
   <ItemGroup>
