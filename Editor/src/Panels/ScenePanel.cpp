@@ -18,10 +18,28 @@
 #endif
 #include <Windows.h>
 #include <shellapi.h>
+#include <memory>
 
 using namespace Nova;
 using namespace Nova::Editor;
 
+struct GizmoState
+{
+    Transform2D local;
+    WorldTransform2D world;
+};
+
+static bool       s_gizmoDragging = false;
+static EntityID   s_gizmoEntity{};
+static Scene* s_gizmoScene = nullptr;
+static GizmoState s_gizmoBefore{};
+
+static void applyGizmoState(ECS* ecs, EntityID id, const GizmoState& s)
+{
+    if (!ecs->EntityExists(id)) return;
+    if (auto* t = ecs->GetComponent<Transform2D>(id)) *t = s.local;
+    if (auto* w = ecs->GetComponent<WorldTransform2D>(id)) *w = s.world;
+}
 void ScenePanel::createFBO(int w, int h)
 {
     m_vpWidth = w;
@@ -849,6 +867,7 @@ void ScenePanel::onTabChanged(int index)
 {
     if (index < 0 || index >= (int)m_sceneTabs.size()) return;
 
+    m_ctxRef->history.Clear();
     m_ctxRef->selectedEntity = -1;
 
     SceneTab& tab = m_sceneTabs[index];
@@ -998,6 +1017,7 @@ void ScenePanel::NewScene()
 void ScenePanel::closeScene(int index)
 {
     if (index < 0 || index >= (int)m_sceneTabs.size()) return;
+    m_ctxRef->history.Clear();
     m_sceneTabs.erase(m_sceneTabs.begin() + index);
     if (m_activeTab >= (int)m_sceneTabs.size())
         m_activeTab = (int)m_sceneTabs.size() - 1;
@@ -1017,6 +1037,7 @@ void ScenePanel::closeScene(int index)
 
 void ScenePanel::CloseAllScenes()
 {
+    m_ctxRef->history.Clear();
     m_sceneTabs.clear();
     m_activeTab = -1;
     m_lastActiveTab = -1;
@@ -1149,6 +1170,28 @@ void ScenePanel::DrawGizmo()
 
     // Draw gizmo
     ImGuizmo::Manipulate(view, proj, m_gizmoOp, m_gizmoMode, matrix);
+
+    if (ImGuizmo::IsUsing() && !s_gizmoDragging)
+    {
+        // Drag started: save values before they change
+        s_gizmoDragging = true;
+        s_gizmoEntity = entity;
+        s_gizmoScene = m_ctxRef->activeSceneRef;
+        s_gizmoBefore = { *local, *world };
+    }
+    else if (!ImGuizmo::IsUsing() && s_gizmoDragging)
+    {
+        // Drag ended: record one command
+        s_gizmoDragging = false;
+        if (s_gizmoEntity == entity && s_gizmoScene == m_ctxRef->activeSceneRef)
+        {
+            GizmoState before = s_gizmoBefore;
+            GizmoState after{ *local, *world };
+            m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(
+                [ecs, entity, after] { applyGizmoState(ecs, entity, after); },
+                [ecs, entity, before] { applyGizmoState(ecs, entity, before); }));
+        }
+    }
 
     // If gizmo was used, convert world delta/values back to local Transform2D
     if (ImGuizmo::IsUsing())

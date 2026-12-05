@@ -17,6 +17,7 @@ namespace Nova
         virtual void OnEntityDestroyed(EntityID e) = 0;
         virtual void OnAllEntitiesDestroyed() = 0;
         virtual std::function<void()> Backup(EntityID e) = 0;
+        virtual bool Contains(EntityID e) = 0;
     };
 
     /**
@@ -33,6 +34,7 @@ namespace Nova
          * Reserves memory for components
          * Call once after creation
          */
+        bool Contains(EntityID e) override { return HasData(e); }
         void Init() {
             m_dense.reserve(MAX_COMPONENTS);
             m_denseToEntity.reserve(MAX_COMPONENTS);

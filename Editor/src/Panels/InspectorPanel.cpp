@@ -18,8 +18,17 @@
 #include <vector>
 #include <algorithm>
 #include <filesystem>
+#include <memory>
+#include <functional>
 
 using namespace Nova::Editor;
+
+using namespace Nova;
+
+static bool s_changed = false;
+static EntityID s_entity{};
+static Scene* s_scene = nullptr;
+static std::function<void()> s_before;
 
 InspectorPanel::InspectorPanel(EditorContext* ctx) : m_ctxRef(ctx)
 {
@@ -168,7 +177,7 @@ void drawComponent(
     EndPropertyTable();
     EndComponent();
 
-    if (removeRequested) onRemove();
+    if (removeRequested) { s_changed = true; onRemove(); }
 }
 
 void InspectorPanel::Draw()
@@ -186,6 +195,16 @@ void InspectorPanel::Draw()
     const std::filesystem::path projectRoot = (pm && pm->HasProject()) ? pm->Current().root : std::filesystem::path();
 
     EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
+
+    if (entity != s_entity || m_ctxRef->activeSceneRef != s_scene)
+    {
+        s_entity = entity;
+        s_scene = m_ctxRef->activeSceneRef;
+        s_changed = false;
+        s_before = m_ecsRef->SnapshotComponents(entity);
+    }
+    else if (!s_changed && !ImGui::IsAnyItemActive())
+        s_before = m_ecsRef->SnapshotComponents(entity);
 
     std::string entityName = "Entity";
     if (m_ctxRef->activeSceneRef)
@@ -207,18 +226,17 @@ void InspectorPanel::Draw()
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 4));
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 70.0f);
     ImGui::InputText("##entityName", nameBuf, sizeof(nameBuf));
-    if (ImGui::IsItemDeactivatedAfterEdit())
+    if (ImGui::IsItemDeactivatedAfterEdit() && entityName != nameBuf)
     {
-        for (auto& e : m_ctxRef->activeSceneRef->GetEntities())
-        {
-            if (e.id == entity)
-            {
-                e.name = nameBuf;
-                if (m_ctxRef->scenePanelRef)
-                    m_ctxRef->scenePanelRef->MarkSceneAsDirty();
-                break;
-            }
-        }
+        Scene* scene = m_ctxRef->activeSceneRef;
+        std::string oldName = entityName, newName = nameBuf;
+        auto setName = [scene, entity](const std::string& n)
+            { if (auto* e = scene->FindEntity(entity)) e->name = n; };
+        m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(
+            [setName, newName] { setName(newName); },
+            [setName, oldName] { setName(oldName); }));
+        if (m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
     }
     ImGui::SameLine();
     ImGui::TextDisabled("ID: %u", (unsigned int)entity);
@@ -270,6 +288,7 @@ void InspectorPanel::Draw()
                 if (Texture* loaded = m_contentLoaderRef->LoadTexture(picked))
                 {
                     sp->texture = loaded;
+                    s_changed = true;
                     sp->texturePath = ToProjectRelative(picked, projectRoot);
                     if (m_ctxRef->scenePanelRef) m_ctxRef->scenePanelRef->MarkSceneAsDirty();
                 }
@@ -343,6 +362,7 @@ void InspectorPanel::Draw()
                     return;
 
                 cb(picked);
+                s_changed = true;
                 cur->MarkRebuildNeeded();
 
                 if (m_ctxRef->scenePanelRef)
@@ -430,6 +450,7 @@ void InspectorPanel::Draw()
     {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload))
         {
+            s_changed = true;
             std::filesystem::path dropped(static_cast<const char*>(payload->Data));
             std::string ext = dropped.extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
@@ -490,6 +511,7 @@ void InspectorPanel::Draw()
         }
         if (!DrawFilePicker(req.popupId, path, req.filterExt, req.onConfirm))
         {
+            s_changed = true;
             m_pendingPicker.reset();
             m_pickerOpen = false;
         }
@@ -498,8 +520,20 @@ void InspectorPanel::Draw()
     // If components have been modified, mark scene as dirty
     if (!editedBefore && g.ActiveIdHasBeenEditedThisFrame)
     {
+        s_changed = true;
         if (m_ctxRef->scenePanelRef)
-			m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+    }
+
+    if (s_changed && !ImGui::IsAnyItemActive() && s_before)
+    {
+        auto before = s_before;
+        auto after = m_ecsRef->SnapshotComponents(entity);
+        m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(after, before));
+        s_before = after;
+        s_changed = false;
+        if (m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
     }
 
     ImGui::End();
@@ -541,6 +575,9 @@ void InspectorPanel::drawAddComponentMenu()
 
         if (!m_ecsRef->HasComponent<BehaviorScript>(entity) && ImGui::MenuItem("Script"))
             m_ecsRef->AddComponent<BehaviorScript>(entity, BehaviorScript());
+
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) 
+            s_changed = true;
 
         ImGui::EndPopup();
     }
@@ -679,6 +716,7 @@ void InspectorPanel::drawBehaviorScript(BehaviorScript& bs)
 
             bs.scriptPath = fullPath;
             bs.behaviorName = className;
+            s_changed = true;
             if (m_ctxRef->scenePanelRef)
                 m_ctxRef->scenePanelRef->RequestScriptBuild();
             s_classNameBuf[0] = '\0';
@@ -699,6 +737,7 @@ void InspectorPanel::drawBehaviorScript(BehaviorScript& bs)
         {
             bs.scriptPath.clear();
             bs.behaviorName.clear();
+            s_changed = true;
             if (m_ctxRef->scenePanelRef)
                 m_ctxRef->scenePanelRef->RequestScriptBuild();
         }
@@ -715,6 +754,7 @@ void InspectorPanel::drawBehaviorScript(BehaviorScript& bs)
 
     if (removeRequested)
     {
+        if (removeRequested)
         m_ecsRef->RemoveComponent<BehaviorScript>(static_cast<EntityID>(m_ctxRef->selectedEntity));
         if (m_ctxRef->scenePanelRef)
             m_ctxRef->scenePanelRef->RequestScriptBuild();

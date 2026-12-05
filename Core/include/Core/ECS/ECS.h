@@ -19,6 +19,33 @@ namespace Nova
          * @brief Initializes ECS managers
          * @brief Call once after creation
          */
+         // Snapshot the components of an entity that stays alive
+        std::function<void()> SnapshotComponents(EntityID entity)
+        {
+            std::vector<std::pair<ISparseSet*, std::function<void()>>> parts;
+            for (auto& pair : m_sparseSets)
+            {
+                ISparseSet* set = pair.second.get();
+                auto restore = set->Backup(entity);
+                if (restore || !set->Contains(entity))
+                    parts.push_back({ set, restore });
+            }
+
+            return [this, entity, parts]
+                {
+                    if (!EntityExists(entity)) return;
+                    for (auto& [set, restore] : parts)
+                    {
+                        if (restore) restore();
+                        else set->OnEntityDestroyed(entity); // wasn't there before
+                    }
+                    Signature signature;
+                    for (auto& [type, id] : m_componentRegistry)
+                        signature.set(id, m_sparseSets[type]->Contains(entity));
+                    m_entityManager->SetSignature(entity, signature);
+                    m_systemManager->OnEntitySignatureChanged(entity, signature);
+                };
+        }
         std::function<bool()> SnapshotEntity(EntityID entity)
         {
             Signature signature = m_entityManager->GetSignature(entity);
