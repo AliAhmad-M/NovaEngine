@@ -9,7 +9,57 @@
 #include <cstdio>
 #include <algorithm>
 
+using namespace Nova;
 using namespace Nova::Editor;
+
+// (entity id, parent id), in list order
+using HierarchyState = std::vector<std::pair<EntityID, EntityID>>;
+
+static HierarchyState captureHierarchy(Scene* scene)
+{
+    HierarchyState state;
+    for (auto& e : scene->GetEntities())
+        state.push_back({ e.id, e.parentId });
+    return state;
+}
+
+static void restoreHierarchy(Scene* scene, const HierarchyState& state)
+{
+    auto& entities = scene->GetEntities();
+
+    for (auto& [id, parent] : state)
+        for (auto& e : entities)
+            if (e.id == id && e.parentId != parent)
+            {
+                scene->SetParent(id, parent);
+                break;
+            }
+
+    for (size_t i = 0; i < state.size() && i < entities.size(); ++i)
+        for (size_t j = i; j < entities.size(); ++j)
+            if (entities[j].id == state[i].first)
+            {
+                std::swap(entities[i], entities[j]);
+                break;
+            }
+}
+
+static void recordHierarchy(EditorContext* ctx, Scene* scene,
+    HierarchyState before)
+{
+    HierarchyState after = captureHierarchy(scene);
+    if (before == after) return;
+
+    ctx->history.Execute(std::make_unique<LambdaCommand>(
+        [scene, after] { restoreHierarchy(scene, after); },
+        [scene, before] { restoreHierarchy(scene, before); }));
+}
+
+static void setEntityName(Scene* scene, EntityID id, const std::string& name)
+{
+    for (auto& e : scene->GetEntities())
+        if (e.id == id) e.name = name;
+}
 
 HierarchyPanel::HierarchyPanel(EditorContext* ctx) : m_ctxRef(ctx)
 {
@@ -268,7 +318,11 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
 
         if (node.parentId != NO_PARENT && ImGui::MenuItem("Unparent"))
         {
-            m_ctxRef->activeSceneRef->SetParent(node.id, NO_PARENT);
+            // Dropped after its current parent's level on the next processPending()
+            Scene* scene = m_ctxRef->activeSceneRef;
+            auto before = captureHierarchy(scene);
+            scene->SetParent(node.id, NO_PARENT);
+            recordHierarchy(m_ctxRef, scene, before);
             if (m_ctxRef->scenePanelRef)
                 m_ctxRef->scenePanelRef->MarkSceneAsDirty();
         }
@@ -315,7 +369,14 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
         if (ImGui::InputText("##rename", m_renameBuffer, sizeof(m_renameBuffer),
             ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll))
         {
-            node.name = m_renameBuffer;
+            Scene* scene = m_ctxRef->activeSceneRef;
+            EntityID id = node.id;
+            std::string oldName = node.name;
+            std::string newName = m_renameBuffer;
+            if (oldName != newName)
+                m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(
+                    [scene, id, newName] { setEntityName(scene, id, newName); },
+                    [scene, id, oldName] { setEntityName(scene, id, oldName); }));
             m_renamingEntity = -1;
             if (m_ctxRef->scenePanelRef)
                 m_ctxRef->scenePanelRef->MarkSceneAsDirty();
@@ -380,8 +441,14 @@ void HierarchyPanel::processPending()
         break;
 
     case PendingType::Move:
+    {
+        Scene* scene = m_ctxRef->activeSceneRef;
+        if (!scene) break;
+        auto before = captureHierarchy(scene);
         changed = applyMove(a);
+        if (changed) recordHierarchy(m_ctxRef, scene, before);
         break;
+    }
 
     default:
         break;
