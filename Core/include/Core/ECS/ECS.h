@@ -4,6 +4,7 @@
 #include "SparseSet.h"
 #include "EntityManager.h"
 #include "SystemManager.h"
+#include <functional>
 
 namespace Nova 
 {
@@ -18,6 +19,23 @@ namespace Nova
          * @brief Initializes ECS managers
          * @brief Call once after creation
          */
+        std::function<bool()> SnapshotEntity(EntityID entity)
+        {
+            Signature signature = m_entityManager->GetSignature(entity);
+            std::vector<std::function<void()>> parts;
+            for (auto& pair : m_sparseSets)
+                if (auto restore = pair.second->Backup(entity))
+                    parts.push_back(std::move(restore));
+
+            return [this, entity, signature, parts]
+                {
+                    if (!m_entityManager->ReclaimEntity(entity)) return false;
+                    for (auto& restore : parts) restore();
+                    m_entityManager->SetSignature(entity, signature);
+                    m_systemManager->OnEntitySignatureChanged(entity, signature);
+                    return true;
+                };
+        }
         void Init()
         {
             Debug::LogInfo("Initializing ECS...");

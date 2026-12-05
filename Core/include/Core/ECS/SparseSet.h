@@ -1,6 +1,8 @@
 #pragma once
 #include "Types.h"
 #include <vector>
+#include <functional>
+#include <type_traits>
 
 namespace Nova 
 {
@@ -14,6 +16,7 @@ namespace Nova
         virtual ~ISparseSet() = default;
         virtual void OnEntityDestroyed(EntityID e) = 0;
         virtual void OnAllEntitiesDestroyed() = 0;
+        virtual std::function<void()> Backup(EntityID e) = 0;
     };
 
     /**
@@ -33,6 +36,20 @@ namespace Nova
         void Init() {
             m_dense.reserve(MAX_COMPONENTS);
             m_denseToEntity.reserve(MAX_COMPONENTS);
+        }
+
+        // Returns a function that restores this entity's component
+        std::function<void()> Backup(EntityID e) override
+        {
+            if constexpr (std::is_copy_constructible_v<T>)
+            {
+                if (HasData(e))
+                {
+                    T copy = *GetData(e);
+                    return [this, e, copy] { AddData(e, copy); };
+                }
+            }
+            return {};
         }
 
         /**
@@ -146,11 +163,8 @@ namespace Nova
             uint32_t pageIndex = e % MAX_PAGE_SIZE;
 
             // Create a new page if needed
-            if (page >= m_sparsePages.size())
-            {
-                m_sparsePages.resize(page + 1);
-                m_sparsePages[page].resize(MAX_PAGE_SIZE, INVALID_ENTITY);
-            }
+            while (m_sparsePages.size() <= page)
+                m_sparsePages.emplace_back(MAX_PAGE_SIZE, INVALID_ENTITY);
 
             m_sparsePages[page][pageIndex] = index;
         }

@@ -8,6 +8,11 @@
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace Nova;
 using namespace Nova::Editor;
@@ -60,6 +65,56 @@ static void setEntityName(Scene* scene, EntityID id, const std::string& name)
     for (auto& e : scene->GetEntities())
         if (e.id == id) e.name = name;
 }
+
+class EntityCommand : public ICommand
+{
+public:
+    // ids must be in the same order as the scene list
+    EntityCommand(EditorContext* ctx, ECS* ecs, Scene* scene,
+        std::vector<EntityID> ids, bool isCreate)
+        : m_ctx(ctx), m_ecs(ecs), m_scene(scene),
+        m_ids(std::move(ids)), m_isCreate(isCreate) {}
+
+    void Execute() override { if (m_isCreate) restore(); else remove(); }
+    void Undo() override { if (m_isCreate) remove(); else restore(); }
+
+private:
+    struct Saved { SceneEntity node; size_t index; std::function<bool()> revive; };
+
+    void remove()
+    {
+        auto& list = m_scene->GetEntities();
+        m_saved.clear();
+        for (size_t i = 0; i < list.size(); ++i)
+            for (EntityID id : m_ids)
+                if (list[i].id == id)
+                    m_saved.push_back({ list[i], i, m_ecs->SnapshotEntity(id) });
+
+        for (auto it = m_saved.rbegin(); it != m_saved.rend(); ++it)
+        {
+            m_ecs->DeleteEntity(it->node.id);
+            list.erase(list.begin() + it->index);
+            if (m_ctx->selectedEntity == static_cast<int>(it->node.id))
+                m_ctx->selectedEntity = -1;
+        }
+    }
+
+    void restore()
+    {
+        auto& list = m_scene->GetEntities();
+        for (auto& s : m_saved)
+            if (s.revive())
+                list.insert(list.begin() + std::min(s.index, list.size()), s.node);
+        m_saved.clear(); // empty on the first run of a create
+    }
+
+    EditorContext* m_ctx;
+    ECS* m_ecs;
+    Scene* m_scene;
+    std::vector<EntityID> m_ids;
+    std::vector<Saved> m_saved;
+    bool m_isCreate;
+};
 
 HierarchyPanel::HierarchyPanel(EditorContext* ctx) : m_ctxRef(ctx)
 {
@@ -138,6 +193,10 @@ void HierarchyPanel::createEntity(EntityID parentId)
 
     if (m_ctxRef->scenePanelRef)
         m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+
+    m_ctxRef->history.Execute(std::make_unique<EntityCommand>(
+        m_ctxRef, m_ecsRef, m_ctxRef->activeSceneRef,
+        std::vector<EntityID>{ newEntity }, true));
 }
 
 void HierarchyPanel::drawCreateButton()
@@ -432,9 +491,18 @@ void HierarchyPanel::processPending()
     switch (a.type)
     {
     case PendingType::Delete:
-        deleteEntityRecursive(a.id);
+    {
+        Scene* scene = m_ctxRef->activeSceneRef;
+        if (!scene) break;
+        std::vector<EntityID> ids;
+        for (auto& e : scene->GetEntities())
+            if (e.id == a.id || wouldCreateCycle(a.id, e.id)) 
+                ids.push_back(e.id);
+        m_ctxRef->history.Execute(std::make_unique<EntityCommand>(
+            m_ctxRef, m_ecsRef, scene, ids, false));
         changed = true;
         break;
+    }
 
     case PendingType::Create:
         createEntity(a.id);

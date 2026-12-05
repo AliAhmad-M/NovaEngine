@@ -51,6 +51,8 @@ namespace Nova::Editor
             EntityID parentId = NO_PARENT)
         {
             m_entities.push_back({ id, name, parentId });
+            if (parentId != NO_PARENT)
+                SetParent(id, parentId);
         }
 
         void RemoveEntity(EntityID id)

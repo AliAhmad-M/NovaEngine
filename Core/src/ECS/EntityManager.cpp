@@ -34,8 +34,6 @@ void EntityManager::Init()
     m_signatures.resize(m_capacity);
 
     // Initialize available IDs
-    std::vector<EntityID> temp(m_capacity);
-    std::iota(temp.begin(), temp.end(), 0);
     m_availableEntities.resize(m_capacity);
     std::iota(m_availableEntities.begin(), m_availableEntities.end(), 0);
 }
@@ -45,12 +43,17 @@ bool EntityManager::IsActive(EntityID entity)
     return entity < m_capacity && m_entityStatus[entity];
 }
 
-EntityID EntityManager::CreateEntity() 
+EntityID EntityManager::CreateEntity()
 {
     // Add more IDs if all are used up
-    if (m_availableEntities.empty()) 
+    if (m_availableEntities.empty())
     {
         grow();
+    }
+
+    if (m_availableEntities.empty())
+    {
+        Debug::LogErrorAndExit("Failed to create entity");
     }
 
     // Get the next available entity ID
@@ -59,8 +62,6 @@ EntityID EntityManager::CreateEntity()
     m_entityStatus[entity] = true;
     m_entityCount++;
     return entity;
-
-    Debug::LogErrorAndExit("Failed to create entity");
 }
 
 
