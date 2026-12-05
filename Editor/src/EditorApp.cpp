@@ -11,6 +11,7 @@
 #include <World/Systems.h>
 #include <Core/Services.h>
 #include <Core/Systems.h>
+#include <Editor/CommandHistory.h>
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -143,10 +144,27 @@ void EditorApp::Run()
         buildLayout();   // Then dockspace
 
         ImGuiIO& io = ImGui::GetIO();
+
+        // Undo / Redo
+        if (io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive())
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Z) && !io.KeyShift && m_ctx.history.CanUndo())
+            {
+                m_ctx.history.Undo();
+                markSceneDirty();
+            }
+            else if ((ImGui::IsKeyPressed(ImGuiKey_Y) ||
+                (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z))) && m_ctx.history.CanRedo())
+            {
+                m_ctx.history.Redo();
+                markSceneDirty();
+            }
+        }
+
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B)) buildScripts();
 
         // Save scene
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S))
+        if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S))
         {
             if (m_scenePanel && m_scenePanel->HasOpenScenes())
                 saveActiveScene();
@@ -425,13 +443,15 @@ void EditorApp::drawMenuBar()
     // Edit menu
     if (ImGui::BeginMenu("Edit"))
     {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z"))
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_ctx.history.CanUndo()))
         {
-            // TODO: undo
+            m_ctx.history.Undo();
+            markSceneDirty();
         }
-        if (ImGui::MenuItem("Redo", "Ctrl+Y"))
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, m_ctx.history.CanRedo()))
         {
-            // TODO: redo
+            m_ctx.history.Redo();
+            markSceneDirty();
         }
 
         ImGui::EndMenu();
@@ -669,6 +689,8 @@ void EditorApp::closeProject()
 
     if (m_projects.HasProject())
         saveEditorSession();
+
+    m_ctx.history.Clear();
 
     if (m_scenePanel)
         m_scenePanel->CloseAllScenes();
