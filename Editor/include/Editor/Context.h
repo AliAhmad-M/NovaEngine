@@ -2,6 +2,7 @@
 
 #include <Editor/Scene/Scene.h>
 #include <Editor/Project/ProjectManager.h>
+#include <Editor/CommandHistory.h> 
 
 #include <string>
 #include <functional>
@@ -12,6 +13,8 @@ namespace Nova::Editor
 
     struct EditorContext
     {
+        CommandHistory history;
+
         int selectedEntity = -1;
         std::string activeScenePath;
 
