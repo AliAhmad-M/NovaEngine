@@ -20,12 +20,22 @@ namespace Nova::Editor
         void Paste();
         void DuplicateSelected();
         void DeleteSelected();
+        void SelectAll();
 
     private:
         int  m_renamingEntity = -1;
         char m_renameBuffer[128] = {};
         char m_searchBuffer[128] = {};
         EntityID m_pendingCreateParent = NO_PARENT;
+        EntityID m_selectAnchor = NO_PARENT;
+        EntityID m_pendingCollapse = NO_PARENT;
+
+        void syncSelection();
+        bool isSelected(EntityID id) const;
+        void selectOnly(EntityID id);
+        void handleClick(EntityID id);
+        std::vector<EntityID> topLevelSelection();
+        void deleteTrees(const std::vector<EntityID>& roots);
 
 
         void drawEntityList();
@@ -50,9 +60,12 @@ namespace Nova::Editor
         struct ClipNode
         {
             std::string name;
-            int parent;                        // index in the clipboard, -1 for the root
-            std::function<EntityID()> make;    // creates a new entity from the copied components
+            int parent;                        // index in the clipboard, -1 for a root
+            std::function<EntityID()> make;
+            EntityID srcParent = NO_PARENT;    // original parent (roots only)
         };
+
+        void pasteNodes(const std::vector<ClipNode>& nodes, EntityID parent, bool keepParents);
         std::vector<ClipNode> m_clipboard;
         bool m_duplicateRequested = false;
 

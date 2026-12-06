@@ -6,6 +6,7 @@
 
 #include <string>
 #include <functional>
+#include <vector>
 
 namespace Nova::Editor
 {
@@ -26,5 +27,7 @@ namespace Nova::Editor
 
         // Scene panel reference
         ScenePanel* scenePanelRef = nullptr;
+
+        std::vector<EntityID> selection;
     };
 }

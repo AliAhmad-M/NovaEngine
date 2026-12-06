@@ -176,6 +176,7 @@ void EditorApp::Run()
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) m_hierarchyPanel->Paste();
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) m_hierarchyPanel->DuplicateSelected();
             if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) m_hierarchyPanel->DeleteSelected();
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) m_hierarchyPanel->SelectAll();
         }
 
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B)) buildScripts();
