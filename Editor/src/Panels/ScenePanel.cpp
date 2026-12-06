@@ -23,6 +23,14 @@
 using namespace Nova;
 using namespace Nova::Editor;
 
+static void removeTemp(SceneTab& tab)
+{
+    if (tab.tempPath.empty()) return;
+    std::error_code ec;
+    std::filesystem::remove(tab.tempPath, ec);
+    tab.tempPath.clear();
+}
+
 struct GizmoState
 {
     Transform2D local;
@@ -870,26 +878,68 @@ void ScenePanel::onTabChanged(int index)
     m_ctxRef->history.Clear();
     m_ctxRef->selectedEntity = -1;
 
+    // Stash the tab whose entities are still in the ECS, if it has unsaved changes
+    if (m_ecsOwner)
+    {
+        for (SceneTab& old : m_sceneTabs)
+        {
+            if (old.scene.get() != m_ecsOwner || !old.isDirty) continue;
+
+            if (old.tempPath.empty())
+            {
+                static int s_counter = 0;
+                std::error_code ec;
+                auto dir = std::filesystem::temp_directory_path(ec) / "NovaEditorTabs";
+                old.tempPath = (dir / ("tab_" + std::to_string(++s_counter) + ".nvsn")).string();
+            }
+
+            SceneSerializer serializer;
+            if (!serializer.Save(*old.scene, old.tempPath))
+            {
+                Debug::LogWarn("Could not stash unsaved changes for '%s'", old.name.c_str());
+                old.tempPath.clear();
+            }
+        }
+    }
+
     SceneTab& tab = m_sceneTabs[index];
 
-    // Only attempt to load from disk if the file exists on disk
+    // Prefer the unsaved copy, then the saved file
     std::error_code ec;
-    if (!tab.filePath.empty() && std::filesystem::exists(tab.filePath, ec))
+    std::string loadPath;
+    bool fromTemp = false;
+    if (!tab.tempPath.empty() && std::filesystem::exists(tab.tempPath, ec))
+    {
+        loadPath = tab.tempPath;
+        fromTemp = true;
+    }
+    else if (!tab.filePath.empty() && std::filesystem::exists(tab.filePath, ec))
+    {
+        loadPath = tab.filePath;
+    }
+
+    if (!loadPath.empty())
     {
         std::vector<LoadedEntity> loaded;
-        if (m_sceneManagerRef->GetLoader()->Load(tab.filePath, &loaded))
+        if (m_sceneManagerRef->GetLoader()->Load(loadPath, &loaded))
         {
             tab.scene->GetEntities().clear();
             for (const auto& e : loaded)
                 tab.scene->AddEntity(e.id, e.name, e.parentId);
 
-            tab.isDirty = false;
+            if (!fromTemp) tab.isDirty = false;
+            m_ecsOwner = tab.scene.get();
+        }
+        else
+        {
+            m_ecsOwner = nullptr;
         }
     }
     else
     {
         m_ecsRef->DeleteAllEntities();
         tab.scene->GetEntities().clear();
+        m_ecsOwner = tab.scene.get();
     }
 }
 
@@ -1018,6 +1068,10 @@ void ScenePanel::closeScene(int index)
 {
     if (index < 0 || index >= (int)m_sceneTabs.size()) return;
     m_ctxRef->history.Clear();
+
+    removeTemp(m_sceneTabs[index]);
+    if (m_ecsOwner == m_sceneTabs[index].scene.get()) m_ecsOwner = nullptr;
+
     m_sceneTabs.erase(m_sceneTabs.begin() + index);
     if (m_activeTab >= (int)m_sceneTabs.size())
         m_activeTab = (int)m_sceneTabs.size() - 1;
@@ -1038,6 +1092,10 @@ void ScenePanel::closeScene(int index)
 void ScenePanel::CloseAllScenes()
 {
     m_ctxRef->history.Clear();
+
+    for (auto& t : m_sceneTabs) removeTemp(t);
+    m_ecsOwner = nullptr;
+
     m_sceneTabs.clear();
     m_activeTab = -1;
     m_lastActiveTab = -1;
@@ -1093,7 +1151,10 @@ void ScenePanel::SetActiveTab(int index)
 void ScenePanel::MarkSceneAsSaved()
 {
     if (m_activeTab >= 0 && m_activeTab < (int)m_sceneTabs.size())
+    {
         m_sceneTabs[m_activeTab].isDirty = false;
+        removeTemp(m_sceneTabs[m_activeTab]);
+    }
 }
 
 void ScenePanel::MarkSceneAsDirty()

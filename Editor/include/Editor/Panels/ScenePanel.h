@@ -23,6 +23,7 @@ namespace Nova::Editor
     {
         std::string name;
         std::string filePath;
+        std::string tempPath;
         bool isDirty = false;
         std::unique_ptr<Scene> scene;
     };
@@ -103,6 +104,7 @@ namespace Nova::Editor
         ImGuiWindowFlags      m_windowFlags = 0;
         std::vector<SceneTab> m_sceneTabs;
 
+        Scene* m_ecsOwner = nullptr;
         int m_activeTab = -1;
         int m_lastActiveTab = -1;
         int m_tabToSelect = -1;
