@@ -16,6 +16,11 @@ namespace Nova::Editor
         void Draw();
         void SetWindowFlags(ImGuiWindowFlags flags) { m_windowFlags = flags; }
 
+        void CopySelected();
+        void Paste();
+        void DuplicateSelected();
+        void DeleteSelected();
+
     private:
         int  m_renamingEntity = -1;
         char m_renameBuffer[128] = {};
@@ -30,7 +35,6 @@ namespace Nova::Editor
         void drawEntityNode(SceneEntity& node, std::vector<SceneEntity>& entities);
         void drawSearchBar();
         void processPending();
-        void deleteEntityRecursive(EntityID id);
 
         enum class DropZone { Into, Before, After };
         enum class PendingType { None, Create, Delete, Move };
@@ -42,6 +46,19 @@ namespace Nova::Editor
             EntityID    target = 0;             // Move only
             DropZone    zone = DropZone::Into;  // Move only
         };
+
+        struct ClipNode
+        {
+            std::string name;
+            int parent;                        // index in the clipboard, -1 for the root
+            std::function<EntityID()> make;    // creates a new entity from the copied components
+        };
+        std::vector<ClipNode> m_clipboard;
+        bool m_duplicateRequested = false;
+
+        void collectSubtree(EntityID id, int parentIdx, std::vector<ClipNode>& out);
+        void pasteNodes(const std::vector<ClipNode>& nodes, EntityID parent);
+        void deleteTree(EntityID id);
 
         PendingAction m_pending;
 

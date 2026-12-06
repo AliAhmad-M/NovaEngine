@@ -18,12 +18,20 @@ namespace Nova::Editor
         void SetWindowFlags(ImGuiWindowFlags flags) { m_windowFlags = flags; }
 
     private:
+        struct BindingEntry
+        {
+            std::string action;
+            int         glfwKey = GLFW_KEY_UNKNOWN;
+            bool        isMouseButton = false;
+        };
+
         void drawToolbar();
         void drawBindingList();
         void drawAddBindingPopup();
         void drawEditBindingPopup();
         void pushToInputMap();
         void applyBindings();
+        void commitChange(const std::vector<BindingEntry>& before);
 
         const char* glfwKeyName(int key) const;
         int         nameToGlfwKey(const char* name) const;
@@ -32,13 +40,6 @@ namespace Nova::Editor
         ProjectSettings* m_settings = nullptr;
         ImGuiWindowFlags m_windowFlags = 0;
         InputMap* m_inputMap = nullptr;
-
-        struct BindingEntry
-        {
-            std::string action;
-            int         glfwKey = GLFW_KEY_UNKNOWN;
-            bool        isMouseButton = false;
-        };
 
         std::vector<BindingEntry> m_bindings;
         int     m_editingIndex = -1;

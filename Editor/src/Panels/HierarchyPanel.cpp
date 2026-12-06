@@ -65,7 +65,28 @@ static void setEntityName(Scene* scene, EntityID id, const std::string& name)
     for (auto& e : scene->GetEntities())
         if (e.id == id) e.name = name;
 }
+static std::string uniqueCopyName(Scene* scene, const std::string& original)
+{
+    // Strip a trailing " (number)" to get the base name
+    std::string base = original;
+    size_t open = base.rfind(" (");
+    if (open != std::string::npos && base.back() == ')')
+    {
+        bool digits = base.size() > open + 3;
+        for (size_t i = open + 2; i + 1 < base.size(); ++i)
+            if (!std::isdigit((unsigned char)base[i])) digits = false;
+        if (digits) base = base.substr(0, open);
+    }
 
+    for (int n = 1;; ++n)
+    {
+        std::string candidate = base + " (" + std::to_string(n) + ")";
+        bool taken = false;
+        for (auto& e : scene->GetEntities())
+            if (e.name == candidate) { taken = true; break; }
+        if (!taken) return candidate;
+    }
+}
 class EntityCommand : public ICommand
 {
 public:
@@ -198,6 +219,96 @@ void HierarchyPanel::createEntity(EntityID parentId)
         m_ctxRef, m_ecsRef, m_ctxRef->activeSceneRef,
         std::vector<EntityID>{ newEntity }, true));
 }
+
+    void HierarchyPanel::collectSubtree(EntityID id, int parentIdx, std::vector<ClipNode>&out)
+    {
+        SceneEntity* node = m_ctxRef->activeSceneRef->FindEntity(id);
+        if (!node) return;
+
+        const int index = (int)out.size();
+        out.push_back({ node->name, parentIdx, m_ecsRef->CaptureEntity(id) });
+
+        // Parents are always added before their children
+        for (EntityID child : m_ctxRef->activeSceneRef->GetChildren(id))
+            collectSubtree(child, index, out);
+    }
+
+    void HierarchyPanel::pasteNodes(const std::vector<ClipNode>&nodes, EntityID parent)
+    {
+        Scene* scene = m_ctxRef->activeSceneRef;
+        if (!scene || nodes.empty()) return;
+
+        std::vector<EntityID> ids;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            EntityID id = nodes[i].make();
+            ids.push_back(id);
+
+            EntityID p = (nodes[i].parent < 0) ? parent : ids[nodes[i].parent];
+            std::string name = nodes[i].name;
+            if (i == 0) name = uniqueCopyName(scene, name);
+
+            scene->AddEntity(id, name, p);
+            scene->SetParent(id, p);   // fixes the Parent component copied from the original
+        }
+
+        m_ctxRef->history.Execute(std::make_unique<EntityCommand>(
+            m_ctxRef, m_ecsRef, scene, ids, true));
+
+        m_ctxRef->selectedEntity = static_cast<int>(ids[0]);
+        if (m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+    }
+
+    void HierarchyPanel::CopySelected()
+    {
+        if (!m_ctxRef->activeSceneRef || m_ctxRef->selectedEntity == -1) return;
+        m_clipboard.clear();
+        collectSubtree(static_cast<EntityID>(m_ctxRef->selectedEntity), -1, m_clipboard);
+    }
+
+    void HierarchyPanel::Paste()
+    {
+        pasteNodes(m_clipboard, NO_PARENT);   // pastes at the top level
+    }
+
+    void HierarchyPanel::DuplicateSelected()
+    {
+        Scene* scene = m_ctxRef->activeSceneRef;
+        if (!scene || m_ctxRef->selectedEntity == -1) return;
+
+        EntityID id = static_cast<EntityID>(m_ctxRef->selectedEntity);
+        SceneEntity* node = scene->FindEntity(id);
+        if (!node) return;
+
+        EntityID parent = node->parentId;   // the copy sits next to the original
+        std::vector<ClipNode> nodes;
+        collectSubtree(id, -1, nodes);
+        pasteNodes(nodes, parent);
+    }
+
+    void HierarchyPanel::deleteTree(EntityID id)
+    {
+        Scene* scene = m_ctxRef->activeSceneRef;
+        if (!scene) return;
+
+        std::vector<EntityID> ids;
+        for (auto& e : scene->GetEntities())
+            if (e.id == id || wouldCreateCycle(id, e.id))   // the entity or a descendant
+                ids.push_back(e.id);
+        if (ids.empty()) return;
+
+        m_ctxRef->history.Execute(std::make_unique<EntityCommand>(
+            m_ctxRef, m_ecsRef, scene, ids, false));
+    }
+
+    void HierarchyPanel::DeleteSelected()
+    {
+        if (!m_ctxRef->activeSceneRef || m_ctxRef->selectedEntity == -1) return;
+        deleteTree(static_cast<EntityID>(m_ctxRef->selectedEntity));
+        if (m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+    }
 
 void HierarchyPanel::drawCreateButton()
 {
@@ -393,6 +504,17 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
         if (ImGui::MenuItem("Move Down", nullptr, false, findSibling(node.id, +1, sibling)))
             m_pending = { PendingType::Move, node.id, sibling, DropZone::After };
 
+        if (ImGui::MenuItem("Copy", "Ctrl+C"))
+        {
+            m_ctxRef->selectedEntity = static_cast<int>(node.id);
+            CopySelected();
+        }
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
+        {
+            m_ctxRef->selectedEntity = static_cast<int>(node.id);
+            m_duplicateRequested = true;   // done later so the list isn't modified while drawing
+        }
+
         ImGui::Separator();
 
         if (ImGui::MenuItem("Delete"))
@@ -475,12 +597,20 @@ void HierarchyPanel::drawContextMenu()
     {
         if (ImGui::MenuItem("Create Empty Entity"))
             createEntity(NO_PARENT);
+        if (ImGui::MenuItem("Paste", "Ctrl+V", false, !m_clipboard.empty()))
+            Paste();
         ImGui::EndPopup();
     }
 }
 
 void HierarchyPanel::processPending()
 {
+    if (m_duplicateRequested)
+    {
+        m_duplicateRequested = false;
+        DuplicateSelected();
+    }
+
     if (m_pending.type == PendingType::None) return;
 
     PendingAction a = m_pending;
@@ -491,18 +621,9 @@ void HierarchyPanel::processPending()
     switch (a.type)
     {
     case PendingType::Delete:
-    {
-        Scene* scene = m_ctxRef->activeSceneRef;
-        if (!scene) break;
-        std::vector<EntityID> ids;
-        for (auto& e : scene->GetEntities())
-            if (e.id == a.id || wouldCreateCycle(a.id, e.id)) 
-                ids.push_back(e.id);
-        m_ctxRef->history.Execute(std::make_unique<EntityCommand>(
-            m_ctxRef, m_ecsRef, scene, ids, false));
+        deleteTree(a.id);
         changed = true;
         break;
-    }
 
     case PendingType::Create:
         createEntity(a.id);
@@ -524,25 +645,6 @@ void HierarchyPanel::processPending()
 
     if (changed && m_ctxRef->scenePanelRef)
         m_ctxRef->scenePanelRef->MarkSceneAsDirty();
-}
-
-void HierarchyPanel::deleteEntityRecursive(EntityID id)
-{
-    auto& entities = m_ctxRef->activeSceneRef->GetEntities();
-
-    std::vector<EntityID> children;
-    for (auto& e : entities)
-        if (e.parentId == id)
-            children.push_back(e.id);
-
-    for (EntityID c : children)
-        deleteEntityRecursive(c);
-
-    m_ecsRef->DeleteEntity(id);
-    m_ctxRef->activeSceneRef->RemoveEntity(id);
-
-    if (m_ctxRef->selectedEntity == static_cast<int>(id))
-        m_ctxRef->selectedEntity = -1;
 }
 
 int HierarchyPanel::findIndex(EntityID id)

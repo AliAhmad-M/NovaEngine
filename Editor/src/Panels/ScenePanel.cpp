@@ -669,12 +669,21 @@ void ScenePanel::drawTabBar()
 
         if (!open)
         {
-            closeScene(i);
-            break;
+            if (tab.isDirty)
+            {
+                m_pendingClose = i;
+                m_openClosePopup = true;
+            }
+            else
+            {
+                closeScene(i);
+                break;
+            }
         }
     }
 
     ImGui::EndTabBar();
+    drawClosePrompt();
 }
 
 void ScenePanel::drawSceneToolBar()
@@ -1027,22 +1036,33 @@ void ScenePanel::drawNoScenePlaceholder()
 
 void ScenePanel::NewScene()
 {
-    int idx = static_cast<int>(m_sceneTabs.size());
+    ProjectManager* pm = Services::Fetch<ProjectManager>();
+    std::filesystem::path scenesDir;
+    if (pm && pm->HasProject())
+        scenesDir = pm->Current().scenes;
 
+    // A name is taken if a tab uses it or a scene file already exists
+    auto nameTaken = [&](const std::string& n)
+        {
+            std::string path = scenesDir.empty() ? std::string()
+                : (scenesDir / (n + ".nvsn")).lexically_normal().string();
+            for (const auto& t : m_sceneTabs)
+                if (t.name == n || (!path.empty() && t.filePath == path))
+                    return true;
+            std::error_code ec;
+            return !path.empty() && std::filesystem::exists(path, ec);
+        };
+
+    int idx = 0;
     char name[64];
-    std::snprintf(
-        name,
-        sizeof(name),
-        "Untitled_%d",
-        idx);
+    do { std::snprintf(name, sizeof(name), "Untitled_%d", idx++); } while (nameTaken(name));
 
     SceneTab tab;
     tab.name = name;
+    tab.isNew = true;
+
     tab.isDirty = true;
     tab.scene = std::make_unique<Scene>(name);
-
-    ProjectManager* pm =
-        Services::Fetch<ProjectManager>();
 
     if (pm && pm->HasProject())
     {
@@ -1067,26 +1087,114 @@ void ScenePanel::NewScene()
 void ScenePanel::closeScene(int index)
 {
     if (index < 0 || index >= (int)m_sceneTabs.size()) return;
-    m_ctxRef->history.Clear();
 
+    m_ctxRef->history.Clear();
+    const bool wasOwner = (m_ecsOwner == m_sceneTabs[index].scene.get());
     removeTemp(m_sceneTabs[index]);
-    if (m_ecsOwner == m_sceneTabs[index].scene.get()) m_ecsOwner = nullptr;
+    if (wasOwner) m_ecsOwner = nullptr;
 
     m_sceneTabs.erase(m_sceneTabs.begin() + index);
-    if (m_activeTab >= (int)m_sceneTabs.size())
-        m_activeTab = (int)m_sceneTabs.size() - 1;
 
-    // If all scenes are closed, clear context to prevent null dereferences
     if (m_sceneTabs.empty())
     {
         m_activeTab = -1;
         m_ctxRef->activeSceneRef = nullptr;
         m_ctxRef->activeScenePath.clear();
         m_ctxRef->selectedEntity = -1;
-
-        // Clear the ECS since no scene is active
         m_ecsRef->DeleteAllEntities();
     }
+    else if (wasOwner)
+    {
+        // Force the next shown tab to load its own entities
+        m_activeTab = -1;
+        m_ctxRef->selectedEntity = -1;
+    }
+    else if (m_activeTab >= (int)m_sceneTabs.size())
+    {
+        m_activeTab = (int)m_sceneTabs.size() - 1;
+    }
+}
+
+bool ScenePanel::saveTab(SceneTab& tab)
+{
+    if (tab.filePath.empty()) return false;
+
+    // This tab's entities are live in the ECS: save them directly
+    if (tab.scene.get() == m_ecsOwner)
+    {
+        SceneSerializer serializer;
+        return serializer.Save(*tab.scene, tab.filePath);
+    }
+
+    // Otherwise its unsaved state is in the temp copy
+    std::error_code ec;
+    if (!tab.tempPath.empty() && std::filesystem::exists(tab.tempPath, ec))
+    {
+        std::filesystem::create_directories(
+            std::filesystem::path(tab.filePath).parent_path(), ec);
+        std::filesystem::copy_file(tab.tempPath, tab.filePath,
+            std::filesystem::copy_options::overwrite_existing, ec);
+        return !ec;
+    }
+    return false;
+}
+
+void ScenePanel::drawClosePrompt()
+{
+    if (m_openClosePopup)
+    {
+        ImGui::OpenPopup("Unsaved Changes##close");
+        m_openClosePopup = false;
+    }
+
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
+        ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+
+    if (!ImGui::BeginPopupModal("Unsaved Changes##close", nullptr,
+        ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    const int idx = m_pendingClose;
+    if (idx < 0 || idx >= (int)m_sceneTabs.size())
+    {
+        m_pendingClose = -1;
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+
+    SceneTab& tab = m_sceneTabs[idx];
+    ImGui::Text("Save changes to '%s' before closing?", tab.name.c_str());
+    ImGui::Spacing();
+
+    if (ImGui::Button("Save", ImVec2(100, 0)))
+    {
+        if (saveTab(tab))
+        {
+            m_pendingClose = -1;
+            ImGui::CloseCurrentPopup();
+            closeScene(idx);
+        }
+        else
+        {
+            Debug::LogError("Could not save '%s'", tab.name.c_str());
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Don't Save", ImVec2(100, 0)))
+    {
+        m_pendingClose = -1;
+        ImGui::CloseCurrentPopup();
+        closeScene(idx);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(100, 0)))
+    {
+        m_pendingClose = -1;
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::EndPopup();
 }
 
 void ScenePanel::CloseAllScenes()
@@ -1152,6 +1260,7 @@ void ScenePanel::MarkSceneAsSaved()
 {
     if (m_activeTab >= 0 && m_activeTab < (int)m_sceneTabs.size())
     {
+        m_sceneTabs[m_activeTab].isNew = false;
         m_sceneTabs[m_activeTab].isDirty = false;
         removeTemp(m_sceneTabs[m_activeTab]);
     }

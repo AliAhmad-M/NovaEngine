@@ -18,6 +18,7 @@ namespace Nova
         virtual void OnAllEntitiesDestroyed() = 0;
         virtual std::function<void()> Backup(EntityID e) = 0;
         virtual bool Contains(EntityID e) = 0;
+        virtual std::function<void(EntityID)> BackupTemplate(EntityID e) = 0;
     };
 
     /**
@@ -49,6 +50,20 @@ namespace Nova
                 {
                     T copy = *GetData(e);
                     return [this, e, copy] { AddData(e, copy); };
+                }
+            }
+            return {};
+        }
+
+        // Copies this entity's component now; the result can apply it to any entity later
+        std::function<void(EntityID)> BackupTemplate(EntityID e) override
+        {
+            if constexpr (std::is_copy_constructible_v<T>)
+            {
+                if (HasData(e))
+                {
+                    T copy = *GetData(e);
+                    return [this, copy](EntityID dst) { AddData(dst, copy); };
                 }
             }
             return {};

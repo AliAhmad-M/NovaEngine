@@ -63,6 +63,28 @@ namespace Nova
                     return true;
                 };
         }
+
+        // Copies an entity's components. Calling the result creates a NEW entity from them.
+        std::function<EntityID()> CaptureEntity(EntityID entity)
+        {
+            std::vector<std::function<void(EntityID)>> parts;
+            for (auto& pair : m_sparseSets)
+                if (auto make = pair.second->BackupTemplate(entity))
+                    parts.push_back(std::move(make));
+
+            return [this, parts]() -> EntityID
+                {
+                    EntityID id = m_entityManager->CreateEntity();
+                    for (auto& make : parts) make(id);
+
+                    Signature signature;
+                    for (auto& [type, cid] : m_componentRegistry)
+                        signature.set(cid, m_sparseSets[type]->Contains(id));
+                    m_entityManager->SetSignature(id, signature);
+                    m_systemManager->OnEntitySignatureChanged(id, signature);
+                    return id;
+                };
+        }
         void Init()
         {
             Debug::LogInfo("Initializing ECS...");
