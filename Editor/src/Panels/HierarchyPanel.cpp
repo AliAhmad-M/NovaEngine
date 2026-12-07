@@ -544,6 +544,7 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
         m_renamingEntity = static_cast<int>(node.id);
         std::strncpy(m_renameBuffer, node.name.c_str(), sizeof(m_renameBuffer));
         m_renameBuffer[sizeof(m_renameBuffer) - 1] = '\0';
+        m_renameFocus = true;
     }
 
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !selected)
@@ -606,6 +607,7 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
             m_renamingEntity = static_cast<int>(node.id);
             std::strncpy(m_renameBuffer, node.name.c_str(), sizeof(m_renameBuffer));
             m_renameBuffer[sizeof(m_renameBuffer) - 1] = '\0';
+            m_renameFocus = true;
         }
 
         if (ImGui::MenuItem("Create Child Entity"))
@@ -670,13 +672,26 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
     if (m_renamingEntity == static_cast<int>(node.id))
     {
         ImVec2 next = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(x, cy - ImGui::GetFrameHeight() * 0.5f));
+
+        // Fit inside the row so the panel never grows or scrolls sideways
+        const float fieldW = std::max(40.0f, rowMax.x - x - 4.0f);
+        ImGui::SetCursorScreenPos(ImVec2(x, rowMin.y));
 
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-        ImGui::SetNextItemWidth(180.0f);
-        ImGui::SetKeyboardFocusHere();
-        if (ImGui::InputText("##rename", m_renameBuffer, sizeof(m_renameBuffer),
-            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll))
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, padY));
+        ImGui::SetNextItemWidth(fieldW);
+        if (m_renameFocus)
+        {
+            ImGui::SetKeyboardFocusHere();
+            m_renameFocus = false;
+        }
+
+        const bool committed = ImGui::InputText("##rename", m_renameBuffer, sizeof(m_renameBuffer),
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        const bool deactivated = ImGui::IsItemDeactivated();   // must come right after InputText
+        ImGui::PopStyleVar(2);
+
+        if (committed)
         {
             Scene* scene = m_ctxRef->activeSceneRef;
             EntityID id = node.id;
@@ -692,10 +707,11 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
             if (m_ctxRef->onSaveScene)
                 m_ctxRef->onSaveScene();
         }
-        ImGui::PopStyleVar();
-
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+        else if (deactivated)
+        {
+            // Escape or a click anywhere else cancels without changing the name
             m_renamingEntity = -1;
+        }
 
         ImGui::SetCursorScreenPos(next);
     }
@@ -868,4 +884,17 @@ bool HierarchyPanel::applyMove(const PendingAction& m)
     entities.insert(entities.begin() + (m.zone == DropZone::After ? to + 1 : to),
         std::move(moved));
     return true;
+}
+void HierarchyPanel::BeginRename()
+{
+    Scene* scene = m_ctxRef->activeSceneRef;
+    if (!scene || m_ctxRef->selectedEntity == -1) return;
+
+    SceneEntity* e = scene->FindEntity(static_cast<EntityID>(m_ctxRef->selectedEntity));
+    if (!e) return;
+
+    m_renamingEntity = static_cast<int>(e->id);
+    std::strncpy(m_renameBuffer, e->name.c_str(), sizeof(m_renameBuffer));
+    m_renameBuffer[sizeof(m_renameBuffer) - 1] = '\0';
+    m_renameFocus = true;
 }

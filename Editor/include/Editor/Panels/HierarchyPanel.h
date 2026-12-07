@@ -21,6 +21,7 @@ namespace Nova::Editor
         void DuplicateSelected();
         void DeleteSelected();
         void SelectAll();
+        void BeginRename();
 
     private:
         int  m_renamingEntity = -1;
@@ -48,6 +49,8 @@ namespace Nova::Editor
 
         enum class DropZone { Into, Before, After };
         enum class PendingType { None, Create, Delete, Move };
+
+        bool m_renameFocus = false;
 
         struct PendingAction
         {
