@@ -65,8 +65,9 @@ void ConsolePanel::Draw()
 
     ImGui::Separator();
 
-    // Log list (leave room for the detail pane)
-    const float detailH = 90.0f;
+    // Log list
+    const bool hasSelection = m_selected >= 0 && m_selected < (int)entries.size();
+    const float detailH = hasSelection ? 110.0f : 0.0f;
     ImGui::BeginChild("##console_scroll", ImVec2(0, -detailH), false,
         ImGuiWindowFlags_HorizontalScrollbar);
 
@@ -80,6 +81,8 @@ void ConsolePanel::Draw()
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     int row = 0;
+
+    bool rowClicked = false;
 
     for (int i = 0; i < (int)entries.size(); i++)
     {
@@ -129,7 +132,7 @@ void ConsolePanel::Draw()
             ImGui::Text("%s%s", prefix, entry.message.c_str());
         ImGui::PopStyleColor();
 
-        if (clicked) m_selected = i;
+        if (clicked) { m_selected = i; rowClicked = true; }
 
         if (ImGui::BeginPopupContextItem("##rowctx"))
         {
@@ -147,13 +150,26 @@ void ConsolePanel::Draw()
 
     ImGui::EndChild();
 
-    // Detail pane: full text of the selected message, selectable/copyable
-    ImGui::BeginChild("##console_detail", ImVec2(0, 0), true);
-    if (m_selected >= 0 && m_selected < (int)entries.size())
+    
+    // Detail pane: only drawn while a message is selected
+    bool detailHovered = false;
+    if (hasSelection)
+    {
+        ImGui::BeginChild("##console_detail", ImVec2(0, 0), true);
+        detailHovered = ImGui::IsWindowHovered();
         ImGui::TextWrapped("%s", entries[m_selected].message.c_str());
-    else
-        ImGui::TextDisabled("Select a message to see details");
-    ImGui::EndChild();
+        ImGui::EndChild();
+    }
+
+    // Clicking anywhere else deselects and hides the pane
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !rowClicked && !detailHovered
+        && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup)
+        && !ImGui::IsAnyItemHovered())
+        m_selected = -1;
+
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        !ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows))
+        m_selected = -1;
 
     ImGui::End();
 }
