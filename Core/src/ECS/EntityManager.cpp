@@ -100,6 +100,25 @@ uint32_t EntityManager::GetEntityCount()
     return m_entityCount;
 }
 
+bool EntityManager::ReclaimEntity(EntityID entity)
+{
+    if (entity >= m_entityStatus.size() || m_entityStatus[entity])
+        return false;
+
+    auto it = std::find(m_availableEntities.begin(),
+        m_availableEntities.end(), entity);
+
+    if (it == m_availableEntities.end())
+        return false;
+
+    m_availableEntities.erase(it);
+    m_entityStatus[entity] = true;
+    m_signatures[entity].reset();
+    ++m_entityCount;
+
+    return true;
+}
+
 void EntityManager::SetSignature(EntityID entity, Signature signature) 
 {
     // Assign the component signature

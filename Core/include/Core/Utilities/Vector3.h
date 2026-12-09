@@ -89,18 +89,36 @@ namespace Nova
         }
 
         bool operator>(const Vector3& b) const {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @param MagnitudeSquared Parameter value.
+             * @return Result value.
+             */
             return MagnitudeSquared() > b.MagnitudeSquared();
         }
 
         bool operator>=(const Vector3& b) const {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @return Result value.
+             */
             return MagnitudeSquared() >= b.MagnitudeSquared();
         }
 
         bool operator<(const Vector3& b) const {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @param MagnitudeSquared Parameter value.
+             * @return Result value.
+             */
             return MagnitudeSquared() < b.MagnitudeSquared();
         }
 
         bool operator<=(const Vector3& b) const {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @return Result value.
+             */
             return MagnitudeSquared() <= b.MagnitudeSquared();
         }
 
@@ -181,7 +199,7 @@ namespace Nova
         /**
          * Squared magnitude of a vector
          * @param a Vector
-         * @return a.x² + a.y² + a.z²
+         * @return a.x + a.y + a.z
          */
         static float MagnitudeSquared(const Vector3& a) {
             return a.x * a.x + a.y * a.y + a.z * a.z;
@@ -190,7 +208,7 @@ namespace Nova
         /**
          * Magnitude (length) of a vector
          * @param a Vector
-         * @return sqrt(a.x² + a.y² + a.z²)
+         * @return sqrt(a.x + a.y + a.z)
          */
         static float Magnitude(const Vector3& a) {
             return std::sqrt(MagnitudeSquared(a));
@@ -224,6 +242,11 @@ namespace Nova
          * @return Distance between a and b
          */
         static float Distance(const Vector3& a, const Vector3& b) {
+            /**
+             * @brief Executes the Magnitude operation.
+             * @param a Parameter value.
+             * @return Result value.
+             */
             return Magnitude(b - a);
         }
 
@@ -234,6 +257,11 @@ namespace Nova
          * @return Squared distance between a and b
          */
         static float DistanceSquared(const Vector3& a, const Vector3& b) {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @param a Parameter value.
+             * @return Result value.
+             */
             return MagnitudeSquared(b - a);
         }
 
@@ -338,7 +366,7 @@ namespace Nova
 
         /**
          * Squared magnitude (length) of this vector
-         * @return x² + y² + z²
+         * @return x + y + z
          */
         float MagnitudeSquared() const {
             return x * x + y * y + z * z;
@@ -346,7 +374,7 @@ namespace Nova
 
         /**
          * Magnitude (length) of this vector
-         * @return sqrt(x² + y² + z²)
+         * @return sqrt(x + y + z)
          */
         float Magnitude() const {
             return std::sqrt(MagnitudeSquared());

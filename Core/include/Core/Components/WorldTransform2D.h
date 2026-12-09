@@ -5,7 +5,7 @@
 namespace Nova
 {
     /**
-     @brief Computed as the local transform + root transform
+     * @brief Stores the computed world-space transform for a 2D entity.
      */
     struct WorldTransform2D
     {

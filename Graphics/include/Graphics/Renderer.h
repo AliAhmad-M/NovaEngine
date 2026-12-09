@@ -39,6 +39,9 @@ namespace Nova
         float depth;
     };
 
+    /**
+     * @brief Provides batched 2D rendering for sprites and primitives.
+     */
     class Renderer
     {
     public:
@@ -53,6 +56,13 @@ namespace Nova
          */
         void Begin(const Matrix4x4& projection);
 
+        /**
+         * @brief Executes the DrawLine operation.
+         * @param a Parameter value.
+         * @param b Parameter value.
+         * @param color Color value.
+         * @param thickness Parameter value.
+         */
         void DrawLine(Vector2 a, Vector2 b, const Color& color, float thickness = 2.0f);
 
         /**
@@ -132,6 +142,12 @@ namespace Nova
         static const size_t MAX_QUADS = 2000;
 
         // Compiles and links a vertex and fragment shader into a program.
+        /**
+         * @brief Executes the createShaderProgram operation.
+         * @param vertexSrc Parameter value.
+         * @param fragmentSrc Parameter value.
+         * @return Result value.
+         */
         GLuint createShaderProgram(const char* vertexSrc, const char* fragmentSrc);
 
         // Pushes one quad into the instance batch.

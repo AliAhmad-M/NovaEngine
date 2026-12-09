@@ -262,6 +262,10 @@ namespace Nova
         {
             float det = Determinant();
             if (det == 0) {
+                /**
+                 * @brief Executes the Identity operation.
+                 * @return Result value.
+                 */
                 return Identity();
             }
 

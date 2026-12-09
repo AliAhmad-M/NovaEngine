@@ -125,6 +125,10 @@ namespace Nova
          */
         static Matrix3x3 Identity() 
         {
+            /**
+             * @brief Executes the Matrix3x3 operation.
+             * @return Result value.
+             */
             return Matrix3x3();
         }
 
@@ -149,6 +153,12 @@ namespace Nova
          */
         static Matrix3x3 CreateTranslation(const Vector2& position) 
         {
+            /**
+             * @brief Executes the CreateTranslation operation.
+             * @param x X value.
+             * @param y Y value.
+             * @return Result value.
+             */
             return CreateTranslation(position.x, position.y);
         }
 
@@ -189,6 +199,12 @@ namespace Nova
          */
         static Matrix3x3 CreateScale(float scale)
         {
+            /**
+             * @brief Executes the CreateScale operation.
+             * @param scale Scale value.
+             * @param scale Scale value.
+             * @return Result value.
+             */
             return CreateScale(scale, scale);
         }
 
@@ -326,6 +342,10 @@ namespace Nova
             float det = Determinant();
             if (std::abs(det) < 1e-10f) 
             {
+                /**
+                 * @brief Executes the Identity operation.
+                 * @return Result value.
+                 */
                 return Identity();
             }
 

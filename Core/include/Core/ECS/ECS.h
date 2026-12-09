@@ -6,7 +6,7 @@
 #include "SystemManager.h"
 #include <functional>
 
-namespace Nova 
+namespace Nova
 {
     /**
      * @brief Central ECS coordinator
@@ -19,51 +19,6 @@ namespace Nova
          * @brief Initializes ECS managers
          * @brief Call once after creation
          */
-         // Snapshot the components of an entity that stays alive
-        std::function<void()> SnapshotComponents(EntityID entity)
-        {
-            std::vector<std::pair<ISparseSet*, std::function<void()>>> parts;
-            for (auto& pair : m_sparseSets)
-            {
-                ISparseSet* set = pair.second.get();
-                auto restore = set->Backup(entity);
-                if (restore || !set->Contains(entity))
-                    parts.push_back({ set, restore });
-            }
-
-            return [this, entity, parts]
-                {
-                    if (!EntityExists(entity)) return;
-                    for (auto& [set, restore] : parts)
-                    {
-                        if (restore) restore();
-                        else set->OnEntityDestroyed(entity); // wasn't there before
-                    }
-                    Signature signature;
-                    for (auto& [type, id] : m_componentRegistry)
-                        signature.set(id, m_sparseSets[type]->Contains(entity));
-                    m_entityManager->SetSignature(entity, signature);
-                    m_systemManager->OnEntitySignatureChanged(entity, signature);
-                };
-        }
-
-        std::function<bool()> SnapshotEntity(EntityID entity)
-        {
-            Signature signature = m_entityManager->GetSignature(entity);
-            std::vector<std::function<void()>> parts;
-            for (auto& pair : m_sparseSets)
-                if (auto restore = pair.second->Backup(entity))
-                    parts.push_back(std::move(restore));
-
-            return [this, entity, signature, parts]
-                {
-                    if (!m_entityManager->ReclaimEntity(entity)) return false;
-                    for (auto& restore : parts) restore();
-                    m_entityManager->SetSignature(entity, signature);
-                    m_systemManager->OnEntitySignatureChanged(entity, signature);
-                    return true;
-                };
-        }
         void Init()
         {
             Debug::LogInfo("Initializing ECS...");
@@ -114,7 +69,6 @@ namespace Nova
             }
         }
 
-
         /**
          * @brief Checks if an entity exists or not
          * @param entity ID of entity to check
@@ -135,12 +89,66 @@ namespace Nova
         }
 
         /**
+         * @brief Captures an entity and its components as a reusable spawn template
+         * @param entity ID of entity to capture
+         * @return Factory function that creates a new entity copy and returns its ID
+         */
+        std::function<EntityID()> CaptureEntity(EntityID entity)
+        {
+            std::vector<std::function<void(EntityID)>> parts;
+            for (auto& pair : m_sparseSets)
+                if (auto make = pair.second->BackupTemplate(entity))
+                    parts.push_back(std::move(make));
+
+            return [this, parts]() -> EntityID
+                {
+                    EntityID id = m_entityManager->CreateEntity();
+                    for (auto& make : parts) make(id);
+
+                    Signature signature;
+                    for (auto& [type, cid] : m_componentRegistry)
+                        signature.set(cid, m_sparseSets[type]->HasData(id));
+                    m_entityManager->SetSignature(id, signature);
+                    m_systemManager->OnEntitySignatureChanged(id, signature);
+                    return id;
+                };
+        }
+
+        /**
+         * @brief Captures a snapshot of an entity for restoration with its original ID
+         * @param entity ID of entity to snapshot
+         * @return Restore function that reclaims the entity ID and restores its components, returning true on success
+         */
+        std::function<bool()> SnapshotEntity(EntityID entity)
+        {
+            Signature signature = m_entityManager->GetSignature(entity);
+            std::vector<std::function<void()>> parts;
+            for (auto& pair : m_sparseSets)
+                if (auto restore = pair.second->Backup(entity))
+                    parts.push_back(std::move(restore));
+
+            return [this, entity, signature, parts]
+                {
+                    if (!m_entityManager->ReclaimEntity(entity)) return false;
+                    for (auto& restore : parts) restore();
+                    m_entityManager->SetSignature(entity, signature);
+                    m_systemManager->OnEntitySignatureChanged(entity, signature);
+                    return true;
+                };
+        }
+
+        /**
          * @brief Registers a component type with the ECS
          * @tparam T Component type
          */
         template <typename T>
         void RegisterComponent()
         {
+            /**
+             * @brief Executes the typeIndex operation.
+             * @param T Parameter value.
+             * @return Requested value.
+             */
             const std::type_index typeIndex(typeid(T));
             const char* componentType = typeIndex.name();
 
@@ -243,6 +251,38 @@ namespace Nova
         }
 
         /**
+         * @brief Captures a snapshot of an active entity's current component state
+         * @param entity ID of entity whose components to snapshot
+         * @return Restore function that reverts the entity's components if it still exists
+         */
+        std::function<void()> SnapshotComponents(EntityID entity)
+        {
+            std::vector<std::pair<ISparseSet*, std::function<void()>>> parts;
+            for (auto& pair : m_sparseSets)
+            {
+                ISparseSet* set = pair.second.get();
+                auto restore = set->Backup(entity);
+                if (restore || !set->HasData(entity))
+                    parts.push_back({ set, restore });
+            }
+
+            return [this, entity, parts]
+                {
+                    if (!EntityExists(entity)) return;
+                    for (auto& [set, restore] : parts)
+                    {
+                        if (restore) restore();
+                        else set->OnEntityDestroyed(entity);
+                    }
+                    Signature signature;
+                    for (auto& [type, id] : m_componentRegistry)
+                        signature.set(id, m_sparseSets[type]->HasData(entity));
+                    m_entityManager->SetSignature(entity, signature);
+                    m_systemManager->OnEntitySignatureChanged(entity, signature);
+                };
+        }
+
+        /**
          * @brief Registers a system
          * @tparam T System type
          * @tparam Args Additional constructor argument types
@@ -284,6 +324,11 @@ namespace Nova
          * @brief Retrieves the sparse set for a component type
          * @tparam T Component type
          * @return Pointer to sparse set
+         */
+        /**
+         * @brief Retrieves the sparse set for a component type.
+         * @tparam T Component type.
+         * @return Pointer to the component sparse set.
          */
         template <typename T>
         SparseSet<T>* getComponentSparseSet()

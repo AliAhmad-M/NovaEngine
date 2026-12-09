@@ -21,6 +21,11 @@ namespace Nova
          * @param args Additional constructor arguments (e.g. ECS*, Camera*, Renderer*)
          * @return Shared pointer to the newly created system
          */
+        /**
+         * @brief Registers a system type with the manager.
+         * @tparam T System type to register.
+         * @return Shared pointer to the registered system.
+         */
         template <typename T>
         std::shared_ptr<T> RegisterSystem()
         {
@@ -76,9 +81,9 @@ namespace Nova
         }
 
         /**
-         * @brief Sets the component signature for a system
-         * @tparam T System type
-         * @param signature Signature bitset of components the system uses
+         * @brief Sets the component signature for a system.
+         * @tparam T System type.
+         * @param signature Signature bitset of components the system uses.
          */
         template <typename T>
         void SetSignature(Signature signature)
@@ -95,28 +100,28 @@ namespace Nova
         }
 
         /**
-         * @brief Notifies all systems that an entity has been destroyed
-         * @param entity ID of destroyed entity
+         * @brief Notifies all systems that an entity has been destroyed.
+         * @param entity ID of destroyed entity.
          */
         void OnEntityDestroyed(EntityID entity);
 
         /**
-         * @brief Notifies all systems that all entities have been cleared
+         * @brief Notifies all systems that all entities have been cleared.
          */
         void OnAllEntitesDestroyed();
 
         /**
-         * @brief Notifies all systems that an entity's signature has changed
-         * @param entity Entity whose signature changed
-         * @param entitySignature New signature of the entity
+         * @brief Notifies all systems that an entity's signature has changed.
+         * @param entity Entity whose signature changed.
+         * @param entitySignature New signature of the entity.
          */
         void OnEntitySignatureChanged(EntityID entity, Signature entitySignature);
 
     private:
         /**
-         * @brief Checks if a system type is registered
-         * @param typeIndex Type index of the system
-         * @return True if system is registered
+         * @brief Checks if a system type is registered.
+         * @param typeIndex Type index of the system.
+         * @return True if system is registered.
          */
         bool isRegistered(std::type_index typeIndex)
         {

@@ -115,16 +115,26 @@ namespace Nova
             m_tileH = std::max(1, tileH);
         }
 
+      /**
+       * @brief Executes the Tilemap2D operation.
+       * @param Tilemap2D Parameter value.
+       * @return Result value.
+       */
         Tilemap2D(const Tilemap2D&) = delete;
         Tilemap2D& operator=(const Tilemap2D&) = delete;
 
+      /**
+       * @brief Executes the Tilemap2D operation.
+       * @param Tilemap2D Parameter value.
+       * @return Result value.
+       */
         Tilemap2D(Tilemap2D&&) noexcept = default;
 
         Tilemap2D& operator=(Tilemap2D&& o) noexcept
         {
             if (this != &o)
             {
-                // Release what we own before taking over o's state
+                // Release what we own
                 DestroyChildren(Services::Fetch<ECS>());
 
                 collisionLayer = o.collisionLayer;
@@ -156,6 +166,7 @@ namespace Nova
          */
         ~Tilemap2D()
         {
+
             DestroyChildren(Services::Fetch<ECS>());
         }
 
@@ -446,14 +457,12 @@ namespace Nova
                 visitor.ReadOnly(buf, m_layers[i].name.empty() ? "(unnamed)" : m_layers[i].name.c_str());
             }
 
-            // Rebuild is handled by the editor inspector (needs ECS/renderer access).
-            // Keep this as a manual action so merely selecting the entity doesn't wipe children.
             visitor.Button("Rebuild Tilemap", [this] { m_dirty = true; });
 
             visitor.Header("Map");
             visitor.Path("Path", &m_sourceMapPath, ".json");
 
-            // Read-only here: changing tile size requires a full rebuild (manual button above).
+            // Read-only tile width and height
             visitor.ReadOnly("Tile W", std::to_string(m_tileW).c_str());
             visitor.ReadOnly("Tile H", std::to_string(m_tileH).c_str());
 
@@ -473,7 +482,6 @@ namespace Nova
                     if (removeIdx >= 0)
                     {
                         m_tilesetSources.erase(m_tilesetSources.begin() + removeIdx);
-                        // Structural change: requires manual rebuild.
                     }
 
                     visitor.ReadOnly("", "Edit tilesets via map JSON, then click 'Rebuild Tilemap'.");

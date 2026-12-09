@@ -15,17 +15,27 @@ namespace Nova
         bool isMain;
 
         /**
-         * @brief Construct a new Camera 2D object
-         * @param isMainCamera Whether this is the primary camera
-         * @param m_zoom Initial zoom level
-         * @param m_boundaries Camera movement limits {left, right, top, bottom}
+         * @brief Construct a new Camera 2D object.
+         * @param isMainCamera Whether this is the primary camera.
+         * @param m_zoom Initial zoom level.
+         * @param m_boundaries Camera movement limits {left, right, top, bottom}.
          */
         Camera2D(bool isMain = false,
             float m_zoom = 1.0f,
             std::array<float, 4> m_boundaries = { -INFINITY, INFINITY, -INFINITY, INFINITY })
             : isMain(isMain)
         {
+          /**
+           * @brief Sets the zoom.
+           * @param m_zoom Parameter value.
+           * @return Result value.
+           */
             SetZoom(m_zoom);
+          /**
+           * @brief Sets the boundaries.
+           * @param m_boundaries Parameter value.
+           * @return Result value.
+           */
             SetBoundaries(m_boundaries);
         }
 
@@ -48,8 +58,8 @@ namespace Nova
         }
 
         /**
-         * @brief Get the current zoom level
-         * @return Current zoom float
+         * @brief Get the current zoom level.
+         * @return Current zoom float.
          */
         float GetZoom() const
         {
@@ -57,8 +67,8 @@ namespace Nova
         }
 
         /**
-         * @brief Set the zoom level (clamped to a minimum of 0.01)
-         * @param newZoom The desired zoom level
+         * @brief Set the zoom level (clamped to a minimum of 0.01).
+         * @param newZoom The desired zoom level.
          */
         void SetZoom(float newZoom)
         {
@@ -66,8 +76,8 @@ namespace Nova
         }
 
         /**
-         * @brief Get the current camera movement boundaries
-         * @return Array of {left, right, top, bottom} boundaries
+         * @brief Get the current camera movement boundaries.
+         * @return Array of {left, right, top, bottom} boundaries.
          */
         std::array<float, 4> GetBoundaries() const
         {
@@ -75,8 +85,8 @@ namespace Nova
         }
 
         /**
-         * @brief Set camera boundaries. Adjusts if boundaries are smaller than viewport
-         * @param newBoundaries Array of {left, right, top, bottom} constraints
+         * @brief Set camera boundaries. Adjusts if boundaries are smaller than viewport.
+         * @param newBoundaries Array of {left, right, top, bottom} constraints.
          */
         void SetBoundaries(std::array<float, 4> newBoundaries)
         {
@@ -91,7 +101,7 @@ namespace Nova
             const float viewWidth = (float)m_width / m_zoom;
             const float viewHeight = (float)m_height / m_zoom;
 
-            // Make sure boundaries are not less than viewport size
+            // Make sure boundaries are not less than viewport size.
             if (boundaryWidth < viewWidth)
             {
                 float padding = (viewWidth - boundaryWidth) * 0.5f;
@@ -109,8 +119,8 @@ namespace Nova
         }
 
         /**
-         * @brief Get the current camera offset (position)
-         * @return The camera's current coordinate offset
+         * @brief Get the current camera offset (position).
+         * @return The camera's current coordinate offset.
          */
         const Vector2& GetOffset() const
         {
@@ -118,8 +128,8 @@ namespace Nova
         }
 
         /**
-         * @brief Set the camera offset, clamped within defined boundaries
-         * @param newOffset The desired position
+         * @brief Set the camera offset, clamped within defined boundaries.
+         * @param newOffset The desired position.
          */
         void SetOffset(const Vector2& newOffset)
         {
@@ -162,9 +172,9 @@ namespace Nova
         }
 
         /**
-         * @brief Get the current viewport dimensions
-         * @param width Output parameter for width
-         * @param height Output parameter for height
+         * @brief Get the current viewport dimensions.
+         * @param width Output parameter for width.
+         * @param height Output parameter for height.
          */
         void GetViewPortSize(int& outWidth, int& outHeight) const
         {
@@ -173,9 +183,9 @@ namespace Nova
         }
 
         /**
-         * @brief Set the viewport dimensions
-         * @param width New width in pixels
-         * @param height New height in pixels
+         * @brief Set the viewport dimensions.
+         * @param width New width in pixels.
+         * @param height New height in pixels.
          */
         void SetViewportSize(int width, int height)
         {

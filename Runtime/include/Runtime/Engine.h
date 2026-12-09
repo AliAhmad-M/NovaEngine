@@ -14,19 +14,57 @@
 
 namespace Nova 
 {
+	/**
+	 * @brief Coordinates engine initialization, update loop, and shutdown.
+	 */
 	class Engine
 	{
 	public:
+		/**
+		 * @brief Initializes the object.
+		 * @return True on success, otherwise false.
+		 */
 		bool Init();
+		/**
+		 * @brief Updates the object state.
+		 */
 		void Update();
+		/**
+		 * @brief Executes the Close operation.
+		 */
 		void Close();
 
+		/**
+		 * @brief Executes the UpdateEditMode operation.
+		 * @param targetFBO Parameter value.
+		 * @param vpWidth Parameter value.
+		 * @param vpHeight Parameter value.
+		 */
 		void UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight);
+		/**
+		 * @brief Executes the ConfigureWindow operation.
+		 * @param width Width value.
+		 * @param height Height value.
+		 * @param windowMode Window instance.
+		 * @param resizable Whether the option is enabled.
+		 * @param stretchMode Parameter value.
+		 */
 		void ConfigureWindow(int width, int height, int windowMode, bool resizable, int stretchMode);
 
 	private:
+		/**
+		 * @brief Executes the renderApplication operation.
+		 */
 		void renderApplication();
+
+		/**
+		 * @brief Executes the registerComponents operation.
+		 */
 		void registerComponents();
+
+		/**
+		 * @brief Executes the initializeSystems operation.
+		 */
 		void initializeSystems();
 
 		ECS           m_ecs;

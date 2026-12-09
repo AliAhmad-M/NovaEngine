@@ -30,6 +30,14 @@ namespace Nova
             : m11(m11), m12(m12), m13(m13), m14(m14),
             m21(m21), m22(m22), m23(m23), m24(m24),
             m31(m31), m32(m32), m33(m33), m34(m34),
+          /**
+           * @brief Executes the m41 operation.
+           * @param m41 Parameter value.
+           * @param m42 Parameter value.
+           * @param m43 Parameter value.
+           * @param m44 Parameter value.
+           * @return Result value.
+           */
             m41(m41), m42(m42), m43(m43), m44(m44) {
         }
 
@@ -95,6 +103,10 @@ namespace Nova
          * Creates an identity matrix
          */
         static Matrix4x4 Identity() {
+            /**
+             * @brief Executes the Matrix4x4 operation.
+             * @return Result value.
+             */
             return Matrix4x4();
         }
 
@@ -159,6 +171,13 @@ namespace Nova
          * @param scale Scale vector
          */
         static Matrix4x4 CreateScale(const Vector3& scale) {
+            /**
+             * @brief Executes the CreateScale operation.
+             * @param x X value.
+             * @param y Y value.
+             * @param z Parameter value.
+             * @return Result value.
+             */
             return CreateScale(scale.x, scale.y, scale.z);
         }
 
@@ -234,6 +253,11 @@ namespace Nova
          * @param roll Rotation around Z axis (radians)
          */
         static Matrix4x4 CreateFromYawPitchRoll(float yaw, float pitch, float roll) {
+            /**
+             * @brief Executes the CreateRotationY operation.
+             * @param roll Parameter value.
+             * @return Result value.
+             */
             return CreateRotationY(yaw) * CreateRotationX(pitch) * CreateRotationZ(roll);
         }
 
@@ -420,6 +444,10 @@ namespace Nova
             float det = a * a11 + b * a12 + c * a13 + d * a14;
 
             if (std::abs(det) < 1e-10f) {
+                /**
+                 * @brief Executes the Identity operation.
+                 * @return Result value.
+                 */
                 return Identity();
             }
 
@@ -516,6 +544,13 @@ namespace Nova
          * @return Translation vector
          */
         Vector3 GetTranslation() const {
+            /**
+             * @brief Executes the Vector3 operation.
+             * @param m41 Parameter value.
+             * @param m42 Parameter value.
+             * @param m43 Parameter value.
+             * @return Result value.
+             */
             return Vector3(m41, m42, m43);
         }
 

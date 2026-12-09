@@ -21,9 +21,24 @@ namespace Nova
          */
         bool LoadFromFile(const std::string& path);
 
+        /**
+         * @brief Executes the CreateRenderTexture operation.
+         * @param width Width value.
+         * @param height Height value.
+         * @return True on success, otherwise false.
+         */
         bool CreateRenderTexture(int width, int height);
+        /**
+         * @brief Executes the BindFBO operation.
+         */
         void BindFBO();
+        /**
+         * @brief Executes the UnbindFBO operation.
+         */
         void UnbindFBO();
+        /**
+         * @brief Executes the ClearFBO operation.
+         */
         void ClearFBO();
 
         /** @brief Release texture data and handle. */
@@ -41,7 +56,7 @@ namespace Nova
         /** @brief Pointer to raw RGBA pixel data. */
         unsigned char* GetPixels() const { return m_pixels; }
 
-        /** @brief Bytes per row (width × 4). */
+        /** @brief Bytes per row (width  4). */
         int GetPitch() const { return m_width * 4; }
 
         /**

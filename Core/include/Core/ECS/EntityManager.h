@@ -42,28 +42,6 @@ namespace Nova
         /**
          * @brief Deletes all entities and resets manager to initial state
          */
-
-         /**
-  * @brief Reactivates a previously deleted entity ID (used by undo/redo)
-  * @param entity ID to bring back
-  * @return False if the ID is in use or isn't available
-  */
-        bool ReclaimEntity(EntityID entity)
-        {
-            if (entity >= m_entityStatus.size() || m_entityStatus[entity])
-                return false;
-
-            auto it = std::find(m_availableEntities.begin(),
-                m_availableEntities.end(), entity);
-            if (it == m_availableEntities.end())
-                return false;
-
-            m_availableEntities.erase(it);
-            m_entityStatus[entity] = true;
-            m_signatures[entity].reset();
-            ++m_entityCount;
-            return true;
-        }
         void ClearEntites();
 
         /**
@@ -71,6 +49,13 @@ namespace Nova
          * @return Active entity count
          */
         uint32_t GetEntityCount();
+
+        /**
+        * @brief Reactivates a previously deleted entity ID (used by undo/redo)
+        * @param entity ID to bring back
+        * @return False if the ID is in use or isn't available
+        */
+        bool ReclaimEntity(EntityID entity);
 
         /**
          * @brief Sets the component signature for an entity
@@ -88,6 +73,9 @@ namespace Nova
         Signature GetSignature(EntityID entity);
 
     private:
+        /**
+         * @brief Expands entity storage capacity.
+         */
         void grow();
 
         std::deque<EntityID> m_availableEntities{};

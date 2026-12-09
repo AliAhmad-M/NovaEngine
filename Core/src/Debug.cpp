@@ -8,6 +8,12 @@ using namespace Nova;
 std::vector<LogEntry> Debug::s_entries;
 std::mutex            Debug::s_mutex;
 
+/**
+ * @brief Formats and stores a log entry.
+ * @param level Severity level of the entry.
+ * @param format printf-style format string.
+ * @param args Variadic argument list matching the format string.
+ */
 void Debug::pushEntry(LogLevel level, const char* format, va_list args)
 {
     char buf[1024];

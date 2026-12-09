@@ -109,12 +109,18 @@ namespace
     constexpr int   kMoverSolveIterations = 5;
     constexpr float kMoverTolerance = 0.001f; // meters
 
+    /**
+     * @brief Stores collision planes collected during a kinematic move query.
+     */
     struct MoverPlanes
     {
         b2CollisionPlane planes[kMaxMoverPlanes];
         int count = 0;
     };
 
+    /**
+     * @brief Stores the result of a kinematic movement solve for an entity.
+     */
     struct KinematicMoveResult
     {
         EntityID entity = 0;

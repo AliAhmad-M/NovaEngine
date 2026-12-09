@@ -25,31 +25,60 @@ namespace Nova
         Vector2(float x = 0, float y = 0) : x(x), y(y) {}
 
 
+        /**
+         * @brief Adds another vector to this vector.
+         * @param b Vector to add.
+         * @return Sum of the two vectors.
+         */
         Vector2 operator+(const Vector2& b) const
         {
             return { x + b.x, y + b.y };
         }
 
+        /**
+         * @brief Subtracts another vector from this vector.
+         * @param b Vector to subtract.
+         * @return Difference of the two vectors.
+         */
         Vector2 operator-(const Vector2& b) const
         {
             return { x - b.x, y - b.y };
         }
 
+        /**
+         * @brief Multiplies this vector by a scalar.
+         * @param s Scalar multiplier.
+         * @return Scaled vector.
+         */
         Vector2 operator*(float s) const
         {
             return { x * s, y * s };
         }
 
+        /**
+         * @brief Divides this vector by a scalar.
+         * @param s Scalar divisor.
+         * @return Scaled vector.
+         */
         Vector2 operator/(float s) const
         {
             return { x / s, y / s };
         }
 
+        /**
+         * @brief Negates this vector.
+         * @return Negated vector.
+         */
         Vector2 operator-() const
         {
             return { -x, -y };
         }
 
+        /**
+         * @brief Adds another vector to this vector in place.
+         * @param b Vector to add.
+         * @return Reference to this vector.
+         */
         Vector2& operator+=(const Vector2& b)
         {
             x += b.x;
@@ -57,6 +86,11 @@ namespace Nova
             return *this;
         }
 
+        /**
+         * @brief Subtracts another vector from this vector in place.
+         * @param b Vector to subtract.
+         * @return Reference to this vector.
+         */
         Vector2& operator-=(const Vector2& b)
         {
             x -= b.x;
@@ -64,6 +98,11 @@ namespace Nova
             return *this;
         }
 
+        /**
+         * @brief Multiplies this vector by a scalar in place.
+         * @param s Scalar multiplier.
+         * @return Reference to this vector.
+         */
         Vector2& operator*=(float s)
         {
             x *= s;
@@ -71,6 +110,11 @@ namespace Nova
             return *this;
         }
 
+        /**
+         * @brief Divides this vector by a scalar in place.
+         * @param s Scalar divisor.
+         * @return Reference to this vector.
+         */
         Vector2& operator/=(float s)
         {
             x /= s;
@@ -78,33 +122,81 @@ namespace Nova
             return *this;
         }
 
+        /**
+         * @brief Compares two vectors for equality.
+         * @param b Vector to compare against.
+         * @return True if both components are equal.
+         */
         bool operator==(const Vector2& b) const
         {
             return x == b.x && y == b.y;
         }
 
+        /**
+         * @brief Compares two vectors for inequality.
+         * @param b Vector to compare against.
+         * @return True if any component differs.
+         */
         bool operator!=(const Vector2& b) const
         {
             return !(*this == b);
         }
 
+        /**
+         * @brief Compares vector magnitude against another vector.
+         * @param b Vector to compare against.
+         * @return True if this vector has greater squared magnitude.
+         */
         bool operator>(const Vector2& b) const
         {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @param MagnitudeSquared Parameter value.
+             * @return Result value.
+             */
             return MagnitudeSquared() > b.MagnitudeSquared();
         }
 
+        /**
+         * @brief Compares vector magnitude against another vector.
+         * @param b Vector to compare against.
+         * @return True if this vector has greater or equal squared magnitude.
+         */
         bool operator>=(const Vector2& b) const
         {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @return Result value.
+             */
             return MagnitudeSquared() >= b.MagnitudeSquared();
         }
 
+        /**
+         * @brief Compares vector magnitude against another vector.
+         * @param b Vector to compare against.
+         * @return True if this vector has smaller squared magnitude.
+         */
         bool operator<(const Vector2& b) const
         {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @param MagnitudeSquared Parameter value.
+             * @return Result value.
+             */
             return MagnitudeSquared() < b.MagnitudeSquared();
         }
 
+        /**
+         * @brief Compares vector magnitude against another vector.
+         * @param b Vector to compare against.
+         * @return True if this vector has smaller or equal squared magnitude.
+         */
         bool operator<=(const Vector2& b) const
         {
+            /**
+             * @brief Executes the MagnitudeSquared operation.
+             * @return Result value.
+             */
             return MagnitudeSquared() <= b.MagnitudeSquared();
         }
 
@@ -188,7 +280,7 @@ namespace Nova
         /**
          * Squared magnitude of a vector
          * @param a Vector
-         * @return a.x² + a.y²
+         * @return a.x + a.y
          */
         static float MagnitudeSquared(const Vector2& a)
         {
@@ -198,7 +290,7 @@ namespace Nova
         /**
          * Magnitude (length) of a vector
          * @param a Vector
-         * @return sqrt(a.x² + a.y²)
+         * @return sqrt(a.x + a.y)
          */
         static float Magnitude(const Vector2& a)
         {
@@ -299,7 +391,7 @@ namespace Nova
 
         /**
          * Squared magnitude (length) of this vector
-         * @return x² + y²
+         * @return x + y
          */
         float MagnitudeSquared() const
         {
@@ -308,7 +400,7 @@ namespace Nova
 
         /**
          * Magnitude (length) of this vector
-         * @return sqrt(x² + y²)
+         * @return sqrt(x + y)
          */
         float Magnitude() const
         {

@@ -7,18 +7,21 @@
 
 namespace Nova 
 {
+    /**
+     * @brief Manages the active scene and scene transitions.
+     */
     class SceneManager
     {
     public:
         /**
-         * @brief Sets the current active game scene
-         * @param path File path to the .json scene
+         * @brief Sets the current active game scene.
+         * @param path File path to the .json scene.
          */
         void ChangeScene(const std::string& path);
 
         /**
-         * @brief Get the scene loader reference
-         * @return A pointer to the scene loader
+         * @brief Get the scene loader reference.
+         * @return A pointer to the scene loader.
          */
         SceneLoader* GetLoader() { return &m_loader; }
 

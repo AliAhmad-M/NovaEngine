@@ -4,7 +4,7 @@
 namespace Nova 
 {
     /**
-     @brief Keeps record of parent entity ID
+     * @brief Stores the parent entity identifier for hierarchical relationships.
      */
     struct Parent
     {

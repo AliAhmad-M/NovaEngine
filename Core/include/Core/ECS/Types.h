@@ -6,17 +6,17 @@
 namespace Nova 
 {
 	/**
-	 * Unique identifier for entity
+	 * @brief Unique identifier for an entity.
 	 */
 	using EntityID = uint32_t;
 
 	/**
-	 * Unique identifier for component
+	 * @brief Unique identifier for a component type.
 	 */
 	using ComponentID = uint8_t;
 
 	/**
-	 * Tells us which components an entity has
+	 * @brief Bitset describing which components are present on an entity.
 	 */
 	using Signature = std::bitset<MAX_COMPONENTS>;
 }

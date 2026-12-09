@@ -7,6 +7,9 @@
 namespace Nova
 {
 
+    /**
+     * @brief Represents an RGBA color with 8-bit channels.
+     */
     struct Color
     {
         uint8_t r;

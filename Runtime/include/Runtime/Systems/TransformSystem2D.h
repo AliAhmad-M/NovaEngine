@@ -8,17 +8,42 @@
 
 namespace Nova
 {
+    /**
+     * @brief Computes world transforms for 2D entities with hierarchy support.
+     */
     class TransformSystem2D : public ISystem
     {
     public:
+      /**
+       * @brief Executes the TransformSystem2D operation.
+       * @return Result value.
+       */
         TransformSystem2D();
 
+        /**
+         * @brief Updates the object state.
+         * @param dt Time elapsed since the last update in seconds.
+         */
         void Update(float dt = 0.0f) override;
+        /**
+         * @brief Handles an entity added to the system.
+         * @param e Target entity identifier.
+         */
         void OnEntityAdded(EntityID e) override;
+        /**
+         * @brief Handles an entity removed from the system.
+         * @param e Target entity identifier.
+         */
         void OnEntityRemoved(EntityID e) override;
+        /**
+         * @brief Handles removal of all entities from the system.
+         */
         void OnAllEntitiesRemoved() override;
 
     private:
+        /**
+         * @brief Caches computed world transform data for an entity.
+         */
         struct CacheEntry
         {
             Vector2  pos = Vector2::ZERO;
@@ -31,7 +56,17 @@ namespace Nova
             bool     visiting = false;
         };
 
+        /**
+         * @brief Executes the Resolve operation.
+         * @param entity Target entity identifier.
+         * @param depth Parameter value.
+         */
         void Resolve(EntityID entity, unsigned int depth);
+        /**
+         * @brief Executes the WarnOnce operation.
+         * @param entity Target entity identifier.
+         * @param reason Parameter value.
+         */
         void WarnOnce(EntityID entity, const char* reason);
 
         ECS* m_ecsRef = nullptr;
