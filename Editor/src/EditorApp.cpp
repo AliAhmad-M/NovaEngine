@@ -201,7 +201,6 @@ void EditorApp::Run()
                 m_scenePanel->OpenSceneTab(path);
         }
 
-
         if (m_showInputMap)
             m_inputMapPanel->Draw(m_showInputMap);
         if (m_showPhysicsSettings)
@@ -221,6 +220,13 @@ void EditorApp::Run()
         if (m_showAssetBrowser) m_assetBrowserPanel->Draw();
         if (m_scenePanel)       m_scenePanel->Draw();
         if (m_showConsole)      m_consolePanel->Draw();
+
+        if (m_focusAssetBrowserOnce)
+        {
+            if (m_showAssetBrowser)
+                ImGui::SetWindowFocus("Asset Browser");
+            m_focusAssetBrowserOnce = false;
+        }
 
         DrawFilePicker("##OpenScenePicker", m_scenesPath, ".nvsn",
             [this](const std::string& path)
@@ -506,6 +512,7 @@ void EditorApp::drawMenuBar()
         {
             m_resetLayoutRequested = true;
             m_layoutInitialized = false;
+            m_focusAssetBrowserOnce = true;
         }
 
         ImGui::EndMenu();
@@ -669,6 +676,7 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
     {
         if (!m_scripts.Load(p))
             Debug::LogWarn("Project built, but GameScripts.dll could not be loaded");
+        m_focusAssetBrowserOnce = true;
     }
     else
     {
@@ -718,6 +726,7 @@ void EditorApp::closeProject()
     m_projects.Close();
     m_settings.Clear();
     m_ctx.selectedEntity = -1;
+    m_focusAssetBrowserOnce = false;
 }
 
 void EditorApp::buildScripts()

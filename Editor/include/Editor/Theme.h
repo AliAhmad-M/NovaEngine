@@ -3,11 +3,25 @@
 
 namespace Nova::Editor::Theme
 {
+    /**
+     * @brief Converts 0-255 RGB(A) values to an ImGui color vector.
+     * @param r Red channel in the range [0, 255].
+     * @param g Green channel in the range [0, 255].
+     * @param b Blue channel in the range [0, 255].
+     * @param a Alpha channel in the range [0, 1].
+     * @return Color expressed as an ImVec4.
+     */
     inline ImVec4 Rgb(int r, int g, int b, float a = 1.0f)
     {
         return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a);
     }
 
+    /**
+     * @brief Converts an ImGui color vector to a packed 32-bit color.
+     * @param c Source color.
+     * @param alphaMul Multiplier applied to the alpha channel.
+     * @return Packed ImU32 color value.
+     */
     inline ImU32 U32(const ImVec4& c, float alphaMul = 1.0f)
     {
         ImVec4 v = c;
@@ -15,30 +29,44 @@ namespace Nova::Editor::Theme
         return ImGui::ColorConvertFloat4ToU32(v);
     }
 
-    // Surfaces (neutral dark grays, Unreal-like base with a touch of warmth)
+    /** @brief Returns the darkest surface color used for recessed UI areas. */
     inline ImVec4 Sunken()      { return Rgb(20, 20, 20); }      // inputs, wells, deep panels
+    /** @brief Returns the base window background color. */
     inline ImVec4 Base()        { return Rgb(36, 36, 36); }      // window background
+    /** @brief Returns the raised surface color used for cards and popups. */
     inline ImVec4 Raised()      { return Rgb(47, 47, 47); }      // cards, popups, headers
+    /** @brief Returns the hover color for raised surfaces. */
     inline ImVec4 RaisedHover() { return Rgb(58, 58, 58); }
 
-    // Lines
+    /** @brief Returns the default border color. */
     inline ImVec4 Border()       { return Rgb(58, 58, 58); }
+    /** @brief Returns the stronger border color used for emphasis. */
     inline ImVec4 BorderStrong() { return Rgb(82, 82, 82); }
 
-    // Accent (muted neutral - restrained, no strong/saturated color)
+    /** @brief Returns the primary accent color. */
     inline ImVec4 Accent()       { return Rgb(170, 168, 164); }
+    /** @brief Returns the hover accent color. */
     inline ImVec4 AccentHover()  { return Rgb(200, 198, 194); }
+    /** @brief Returns the active accent color. */
     inline ImVec4 AccentActive() { return Rgb(132, 130, 126); }
+    /** @brief Returns a translucent soft accent color. */
     inline ImVec4 AccentSoft()   { return Rgb(255, 255, 255, 0.10f); }
 
+    /** @brief Returns the default danger color. */
     inline ImVec4 Danger()       { return Rgb(196, 96, 88); }
+    /** @brief Returns the hover danger color. */
     inline ImVec4 DangerHover()  { return Rgb(214, 118, 110); }
+    /** @brief Returns the active danger color. */
     inline ImVec4 DangerActive() { return Rgb(168, 74, 68); }
 
-    // Text
+    /** @brief Returns the primary text color. */
     inline ImVec4 Text()    { return Rgb(228, 226, 222); }
+    /** @brief Returns the dimmed text color. */
     inline ImVec4 TextDim() { return Rgb(140, 138, 134); }
 
+    /**
+     * @brief Applies the Nova editor theme to the active ImGui style.
+     */
     inline void Apply()
     {
         ImGuiStyle& style = ImGui::GetStyle();

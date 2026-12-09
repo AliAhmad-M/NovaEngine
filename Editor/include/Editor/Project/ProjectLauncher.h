@@ -5,11 +5,27 @@
 
 namespace Nova::Editor
 {
+    /**
+     * @brief Launcher UI for creating, opening, and managing recent projects.
+     */
     class ProjectLauncher
     {
     public:
+        /**
+         * @brief Constructs the project launcher.
+         */
         ProjectLauncher();
+        /**
+         * @brief Draws the project launcher UI.
+         * @param pm Project manager providing project operations.
+         * @param onOpen Callback invoked with a project path to open.
+         * @param isOpening Whether a project open operation is in progress.
+         */
         void Draw(ProjectManager& pm, const std::function<void(const std::string&)>& onOpen, bool isOpening = false);
+        /**
+         * @brief Sets an error message to display in the launcher.
+         * @param e Error message text.
+         */
         void SetError(const std::string& e) { m_error = e; }
 
     private:

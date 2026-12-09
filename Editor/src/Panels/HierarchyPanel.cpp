@@ -65,6 +65,7 @@ static void setEntityName(Scene* scene, EntityID id, const std::string& name)
     for (auto& e : scene->GetEntities())
         if (e.id == id) e.name = name;
 }
+
 static std::string uniqueCopyName(Scene* scene, const std::string& original)
 {
     // Strip a trailing " (number)" to get the base name
@@ -87,6 +88,47 @@ static std::string uniqueCopyName(Scene* scene, const std::string& original)
         if (!taken) return candidate;
     }
 }
+
+// Renders the 24x24 isometric cube SVG via ImDrawList
+static void drawEntityIcon(ImDrawList* dl, ImVec2 origin, float size, ImU32 color)
+{
+    const float scale = size / 24.0f;
+    const float thickness = 2.0f * scale;
+    auto pt = [&](float x, float y) -> ImVec2
+        {
+            return ImVec2(origin.x + x * scale, origin.y + y * scale);
+        };
+
+    // Outer rounded hexagon
+    dl->PathLineTo(pt(11.0f, 2.57735f));
+    dl->PathBezierCubicCurveTo(pt(11.6188f, 2.22008f), pt(12.3812f, 2.22008f), pt(13.0f, 2.57735f));
+    dl->PathLineTo(pt(19.6603f, 6.42265f));
+    dl->PathBezierCubicCurveTo(pt(20.2791f, 6.77992f), pt(20.6603f, 7.44017f), pt(20.6603f, 8.1547f));
+    dl->PathLineTo(pt(20.6603f, 15.8453f));
+    dl->PathBezierCubicCurveTo(pt(20.6603f, 16.5598f), pt(20.2791f, 17.2201f), pt(19.6603f, 17.5774f));
+    dl->PathLineTo(pt(13.0f, 21.4226f));
+    dl->PathBezierCubicCurveTo(pt(12.3812f, 21.7799f), pt(11.6188f, 21.7799f), pt(11.0f, 21.4226f));
+    dl->PathLineTo(pt(4.33975f, 17.5774f));
+    dl->PathBezierCubicCurveTo(pt(3.72094f, 17.2201f), pt(3.33975f, 16.5598f), pt(3.33975f, 15.8453f));
+    dl->PathLineTo(pt(3.33975f, 8.1547f));
+    dl->PathBezierCubicCurveTo(pt(3.33975f, 7.44017f), pt(3.72094f, 6.77992f), pt(4.33975f, 6.42265f));
+    dl->PathStroke(color, ImDrawFlags_Closed, thickness);
+
+    // Inner cube edges
+    const ImVec2 topEdges[3] = {
+        pt(20.3873f, 7.1575f),
+        pt(11.9999f, 12.0f),
+        pt(3.60913f, 7.14978f)
+    };
+    dl->AddPolyline(topEdges, 3, color, ImDrawFlags_None, thickness);
+    dl->AddLine(pt(12.0f, 12.0f), pt(12.0f, 21.0f), color, thickness);
+
+    // Round caps for the center junction and bottom endpoint
+    const float capRadius = thickness * 0.5f;
+    dl->AddCircleFilled(pt(12.0f, 12.0f), capRadius, color);
+    dl->AddCircleFilled(pt(12.0f, 21.0f), capRadius, color);
+}
+
 class EntityCommand : public ICommand
 {
 public:
@@ -140,11 +182,6 @@ private:
 HierarchyPanel::HierarchyPanel(EditorContext* ctx) : m_ctxRef(ctx)
 {
     m_ecsRef = Services::Fetch<ECS>();
-    m_contentLoaderRef = Services::Fetch<ContentLoader>();
-
-    m_iconEntity = m_contentLoaderRef->LoadTexture("assets/icons/icon_entity.png");
-    m_iconCamera = m_contentLoaderRef->LoadTexture("assets/icons/icon_camera.png");
-    m_iconLight = m_contentLoaderRef->LoadTexture("assets/icons/icon_light.png");
 }
 
 void HierarchyPanel::drawSearchBar()
@@ -657,17 +694,10 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
     float cy = (rowMin.y + rowMax.y) * 0.5f;
     float x = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
 
-    if (m_iconEntity && m_iconEntity->GetHandle())
-    {
-        ImU32 tint = selected ? IM_COL32(255, 255, 255, 255)
-            : IM_COL32(170, 170, 175, 255);
-        dl->AddImage(
-            (ImTextureID)(intptr_t)m_iconEntity->GetHandle(),
-            ImVec2(x, cy - iconSize * 0.5f),
-            ImVec2(x + iconSize, cy + iconSize * 0.5f),
-            ImVec2(0, 0), ImVec2(1, 1), tint);
-        x += iconSize + iconGap;
-    }
+    ImU32 tint = selected ? IM_COL32(255, 255, 255, 255)
+        : IM_COL32(170, 170, 175, 255);
+    drawEntityIcon(dl, ImVec2(x, cy - iconSize * 0.5f), iconSize, tint);
+    x += iconSize + iconGap;
 
     if (m_renamingEntity == static_cast<int>(node.id))
     {
@@ -885,6 +915,7 @@ bool HierarchyPanel::applyMove(const PendingAction& m)
         std::move(moved));
     return true;
 }
+
 void HierarchyPanel::BeginRename()
 {
     Scene* scene = m_ctxRef->activeSceneRef;

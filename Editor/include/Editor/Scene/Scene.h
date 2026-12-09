@@ -11,6 +11,9 @@ namespace Nova::Editor
 {
     static constexpr EntityID NO_PARENT = static_cast<EntityID>(-1);
 
+    /**
+     * @brief Lightweight editor-side entity record stored with a scene.
+     */
     struct SceneEntity
     {
         EntityID    id = 0;
@@ -18,6 +21,9 @@ namespace Nova::Editor
         EntityID    parentId = NO_PARENT;
     };
 
+    /**
+     * @brief Serializable camera settings stored with a scene.
+     */
     struct SceneCamera
     {
         float left = 0.0f;
@@ -29,24 +35,72 @@ namespace Nova::Editor
         float   zoom = 1.0f;
     };
 
+    /**
+     * @brief Editor scene container holding entities and scene metadata.
+     */
     class Scene
     {
     public:
+        /**
+         * @brief Constructs a Scene instance.
+         */
         Scene() = default;
+        /**
+         * @brief Constructs a scene with a name.
+         * @param name Scene name.
+         */
         explicit Scene(std::string name) : m_name(std::move(name)) {}
 
+        /**
+         * @brief Gets the scene name.
+         * @return Scene name.
+         */
         const std::string& GetName() const { return m_name; }
+        /**
+         * @brief Sets the scene name.
+         * @param name New scene name.
+         */
         void SetName(const std::string& name) { m_name = name; }
 
+        /**
+         * @brief Gets the scene file path.
+         * @return Scene file path.
+         */
         const std::string& GetFilePath() const { return m_filePath; }
+        /**
+         * @brief Sets the scene file path.
+         * @param path Scene file path.
+         */
         void SetFilePath(const std::string& path) { m_filePath = path; }
 
+        /**
+         * @brief Gets the mutable scene camera settings.
+         * @return Scene camera settings.
+         */
         SceneCamera& GetCamera() { return m_camera; }
+        /**
+         * @brief Gets the read-only scene camera settings.
+         * @return Scene camera settings.
+         */
         const SceneCamera& GetCamera() const { return m_camera; }
 
+        /**
+         * @brief Gets the mutable scene entity list.
+         * @return Scene entities.
+         */
         std::vector<SceneEntity>& GetEntities() { return m_entities; }
+        /**
+         * @brief Gets the read-only scene entity list.
+         * @return Scene entities.
+         */
         const std::vector<SceneEntity>& GetEntities() const { return m_entities; }
 
+        /**
+         * @brief Adds an entity record to the scene.
+         * @param id Entity identifier.
+         * @param name Entity display name.
+         * @param parentId Optional parent entity identifier.
+         */
         void AddEntity(EntityID id, const std::string& name,
             EntityID parentId = NO_PARENT)
         {
@@ -55,6 +109,10 @@ namespace Nova::Editor
                 SetParent(id, parentId);
         }
 
+        /**
+         * @brief Removes an entity record from the scene.
+         * @param id Entity identifier to remove.
+         */
         void RemoveEntity(EntityID id)
         {
             // Unparent children of removed entity
@@ -72,6 +130,11 @@ namespace Nova::Editor
             }
         }
 
+        /**
+         * @brief Finds an entity record by identifier.
+         * @param id Entity identifier.
+         * @return Pointer to the entity record, or nullptr if not found.
+         */
         SceneEntity* FindEntity(EntityID id)
         {
             for (auto& e : m_entities)
@@ -80,6 +143,11 @@ namespace Nova::Editor
         }
 
         // Set parent of an entity
+        /**
+         * @brief Sets the parent of an entity and updates ECS parent data.
+         * @param childId Child entity identifier.
+         * @param parentId Parent entity identifier, or NO_PARENT.
+         */
         void SetParent(EntityID childId, EntityID parentId)
         {
             SceneEntity* child = FindEntity(childId);
@@ -105,6 +173,11 @@ namespace Nova::Editor
         }
 
         // Get direct children of an entity
+        /**
+         * @brief Gets the direct children of an entity.
+         * @param parentId Parent entity identifier.
+         * @return List of child entity identifiers.
+         */
         std::vector<EntityID> GetChildren(EntityID parentId) const
         {
             std::vector<EntityID> children;

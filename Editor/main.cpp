@@ -2,6 +2,10 @@
 
 using namespace Nova::Editor;
 
+/**
+ * @brief Entry point for the Nova editor application.
+ * @return Process exit code.
+ */
 int main()
 {
     EditorApp editor;

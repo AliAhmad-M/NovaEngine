@@ -12,22 +12,29 @@ namespace Nova::Editor
 {
     class ScenePanel;
 
+    /**
+     * @brief Shared editor state passed between panels and editor subsystems.
+     */
     struct EditorContext
     {
+        /** @brief Command history used for undo/redo operations. */
         CommandHistory history;
 
+        /** @brief Primary selected entity identifier, or -1 when none is selected. */
         int selectedEntity = -1;
+        /** @brief Path of the currently active scene. */
         std::string activeScenePath;
 
-        // Currently focused scene reference
+        /** @brief Reference to the scene currently focused in the editor. */
         Scene* activeSceneRef = nullptr;
 
-        // Function to save scene
+        /** @brief Callback used to save the active scene. */
         std::function<void()> onSaveScene;
 
-        // Scene panel reference
+        /** @brief Reference to the scene panel controlling scene tabs and viewport. */
         ScenePanel* scenePanelRef = nullptr;
 
+        /** @brief Current multi-selection of entity identifiers. */
         std::vector<EntityID> selection;
     };
 }

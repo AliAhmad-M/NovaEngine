@@ -4,11 +4,25 @@
 
 namespace Nova::Editor
 {
+    /**
+     * @brief Editor panel that displays engine log output.
+     */
     class ConsolePanel
     {
     public:
+        /**
+         * @brief Constructs the console panel.
+         * @param ctx Editor context shared across panels.
+         */
         explicit ConsolePanel(EditorContext* ctx);
+        /**
+         * @brief Draws the console panel.
+         */
         void Draw();
+        /**
+         * @brief Sets ImGui window flags used when drawing the panel.
+         * @param flags ImGui window flags.
+         */
         void SetWindowFlags(ImGuiWindowFlags flags) { m_windowFlags = flags; }
 
     private:
