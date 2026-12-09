@@ -25,10 +25,12 @@ namespace Nova
 		 * @return True on success, otherwise false.
 		 */
 		bool Init();
+
 		/**
 		 * @brief Updates the object state.
 		 */
 		void Update();
+
 		/**
 		 * @brief Executes the Close operation.
 		 */
@@ -41,6 +43,7 @@ namespace Nova
 		 * @param vpHeight Parameter value.
 		 */
 		void UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight);
+
 		/**
 		 * @brief Executes the ConfigureWindow operation.
 		 * @param width Width value.
