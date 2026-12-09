@@ -10,13 +10,13 @@ using namespace Nova::Editor;
 
 void EditorFields::pushFieldStyle()
 {
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.11f, 0.12f, 0.14f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.15f, 0.16f, 0.19f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.18f, 0.20f, 0.24f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.24f, 0.26f, 0.30f, 0.65f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.094f, 0.094f, 0.094f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.125f, 0.125f, 0.125f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.15f, 0.15f, 0.15f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.26f, 0.26f, 0.26f, 1.00f));
 }
 
 void EditorFields::popFieldStyle()
@@ -31,9 +31,9 @@ bool EditorFields::drawToggleSwitch(const char* id, bool& v)
     if (window->SkipItems)
         return false;
 
-    const float height = ImGui::GetFrameHeight() * 0.82f;
-    const float width = height * 1.75f;
-    const float radius = height * 0.5f;
+    const float height = ImGui::GetFrameHeight() * 0.78f;
+    const float width = height * 1.8f;
+    const float radius = 2.0f; // boxy, Unreal-like
 
     ImVec2 pos = ImGui::GetCursorScreenPos();
     pos.y += (ImGui::GetFrameHeight() - height) * 0.5f;
@@ -50,15 +50,16 @@ bool EditorFields::drawToggleSwitch(const char* id, bool& v)
 
     ImDrawList* draw = ImGui::GetWindowDrawList();
     ImU32 bgCol = v
-        ? ImGui::GetColorU32(hovered ? ImVec4(0.28f, 0.58f, 1.00f, 1.00f) : ImVec4(0.22f, 0.52f, 0.96f, 1.00f))
-        : ImGui::GetColorU32(hovered ? ImVec4(0.24f, 0.26f, 0.30f, 1.00f) : ImVec4(0.18f, 0.19f, 0.22f, 1.00f));
+        ? ImGui::GetColorU32(hovered ? ImVec4(0.58f, 0.58f, 0.56f, 1.00f) : ImVec4(0.46f, 0.46f, 0.44f, 1.00f))
+        : ImGui::GetColorU32(hovered ? ImVec4(0.22f, 0.22f, 0.22f, 1.00f) : ImVec4(0.16f, 0.16f, 0.16f, 1.00f));
 
     draw->AddRectFilled(bb.Min, bb.Max, bgCol, radius);
-    draw->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(ImVec4(0.24f, 0.26f, 0.30f, 0.65f)), radius);
+    draw->AddRect(bb.Min, bb.Max, ImGui::GetColorU32(ImVec4(0.34f, 0.34f, 0.34f, 1.00f)), radius);
 
-    float knobRadius = radius - 2.5f;
-    float knobX = v ? (bb.Max.x - radius) : (bb.Min.x + radius);
-    draw->AddCircleFilled(ImVec2(knobX, bb.Min.y + radius), knobRadius, IM_COL32(245, 247, 250, 255));
+    const float pad = 3.0f;
+    ImVec2 knobMin(v ? (bb.Max.x - (bb.Max.y - bb.Min.y) + pad) : (bb.Min.x + pad), bb.Min.y + pad);
+    ImVec2 knobMax(v ? (bb.Max.x - pad) : (bb.Min.x + (bb.Max.y - bb.Min.y) - pad), bb.Max.y - pad);
+    draw->AddRectFilled(knobMin, knobMax, IM_COL32(228, 226, 222, 255), 1.5f);
 
     return pressed;
 }
@@ -72,13 +73,13 @@ bool EditorFields::drawAxisFloat(const char* axisLabel, const char* dragId, floa
     float capGap = 3.0f;
     float dragW = std::max(32.0f, width - capW - capGap);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
     ImGui::PushStyleColor(ImGuiCol_Button, baseCol);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hoverCol);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, baseCol);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.92f, 0.90f, 0.95f));
 
     // Reset axis value on cap click
     if (ImGui::Button(axisLabel, ImVec2(capW, h)))
@@ -107,7 +108,7 @@ void EditorFields::beginRow(const char* name)
 
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.78f, 0.82f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.72f, 0.72f, 0.70f, 1.0f));
     ImGui::TextUnformatted(name);
     ImGui::PopStyleColor();
 
@@ -124,7 +125,7 @@ void EditorFields::Header(const char* label)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.62f, 0.72f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.60f, 0.60f, 0.58f, 1.0f));
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
     ImGui::TableSetColumnIndex(1);
@@ -134,7 +135,7 @@ void EditorFields::ReadOnly(const char* name, const char* value)
 {
     beginRow(name);
     ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.64f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.58f, 0.58f, 0.56f, 1.0f));
     ImGui::TextUnformatted(value);
     ImGui::PopStyleColor();
     endRow();
@@ -165,8 +166,8 @@ bool EditorFields::drawFloatWidget(float& v, float speed, float vmin, float vmax
 
         ImGui::SameLine(0.0f, 4.0f);
 
-        ImGui::PushStyleColor(ImGuiCol_Button, isInf ? ImVec4(0.22f, 0.52f, 0.96f, 1.00f) : ImVec4(0.11f, 0.12f, 0.14f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, isInf ? ImVec4(0.28f, 0.58f, 1.00f, 1.00f) : ImVec4(0.15f, 0.16f, 0.19f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_Button, isInf ? ImVec4(0.42f, 0.42f, 0.40f, 1.00f) : ImVec4(0.12f, 0.12f, 0.12f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, isInf ? ImVec4(0.52f, 0.52f, 0.50f, 1.00f) : ImVec4(0.18f, 0.18f, 0.18f, 1.00f));
         if (ImGui::Button("\xE2\x88\x9E##inf", ImVec2(btnW, ImGui::GetFrameHeight())))
         {
             v = !isInf ? (infinitySign * INFINITY) : 0.0f;
@@ -178,8 +179,8 @@ bool EditorFields::drawFloatWidget(float& v, float speed, float vmin, float vmax
     }
     else if (vmin != 0.0f || vmax != 0.0f)
     {
-        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.22f, 0.52f, 0.96f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.35f, 0.65f, 1.00f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.52f, 0.52f, 0.50f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.68f, 0.68f, 0.66f, 1.00f));
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::SliderFloat("##v", &v, vmin, vmax, "%.2f"))
             changed = true;
@@ -221,8 +222,8 @@ bool EditorFields::drawIntWidget(int& v, float speed, int vmin, int vmax)
 
     if (vmin != 0 || vmax != 0)
     {
-        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.22f, 0.52f, 0.96f, 1.00f));
-        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.35f, 0.65f, 1.00f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0.52f, 0.52f, 0.50f, 1.00f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.68f, 0.68f, 0.66f, 1.00f));
         ImGui::SetNextItemWidth(-1.0f);
         changed = ImGui::SliderInt("##v", &v, vmin, vmax);
         ImGui::PopStyleColor(2);
@@ -264,10 +265,10 @@ bool EditorFields::drawVec2Widget(Vector2& v, float speed)
     float halfW = (availW - gap) * 0.5f;
 
     changed |= drawAxisFloat("X##vec2", "##x", v.x, speed, halfW,
-        ImVec4(0.82f, 0.24f, 0.24f, 1.00f), ImVec4(0.92f, 0.32f, 0.32f, 1.00f));
+        ImVec4(0.58f, 0.30f, 0.30f, 1.00f), ImVec4(0.68f, 0.36f, 0.36f, 1.00f));
     ImGui::SameLine(0.0f, gap);
     changed |= drawAxisFloat("Y##vec2", "##y", v.y, speed, halfW,
-        ImVec4(0.24f, 0.72f, 0.32f, 1.00f), ImVec4(0.32f, 0.82f, 0.40f, 1.00f));
+        ImVec4(0.32f, 0.52f, 0.36f, 1.00f), ImVec4(0.38f, 0.60f, 0.42f, 1.00f));
 
     popFieldStyle();
     return changed;
@@ -442,12 +443,12 @@ void EditorFields::Button(const char* label, std::function<void()> onClick)
     ImGui::PushID(label);
     ImGui::TableSetColumnIndex(1);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.25f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.52f, 0.96f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.42f, 0.85f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.24f, 0.26f, 0.30f, 0.65f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.20f, 0.20f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.30f, 0.30f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.36f, 0.36f, 0.36f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.30f, 0.30f, 1.00f));
 
     if (ImGui::Button(label, ImVec2(-1.0f, ImGui::GetFrameHeight() + 2.0f)) && onClick)
         onClick();

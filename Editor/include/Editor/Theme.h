@@ -15,158 +15,154 @@ namespace Nova::Editor::Theme
         return ImGui::ColorConvertFloat4ToU32(v);
     }
 
-    // Surfaces
-    inline ImVec4 Sunken() { return Rgb(15, 16, 19); }      // inputs, wells, panels
-    inline ImVec4 Base() { return Rgb(21, 22, 27); }        // window background
-    inline ImVec4 Raised() { return Rgb(30, 32, 39); }      // cards, popups
-    inline ImVec4 RaisedHover() { return Rgb(38, 41, 50); }
+    // Surfaces (neutral dark grays, Unreal-like base with a touch of warmth)
+    inline ImVec4 Sunken()      { return Rgb(20, 20, 20); }      // inputs, wells, deep panels
+    inline ImVec4 Base()        { return Rgb(36, 36, 36); }      // window background
+    inline ImVec4 Raised()      { return Rgb(47, 47, 47); }      // cards, popups, headers
+    inline ImVec4 RaisedHover() { return Rgb(58, 58, 58); }
 
     // Lines
-    inline ImVec4 Border() { return Rgb(44, 47, 56); }
-    inline ImVec4 BorderStrong() { return Rgb(66, 71, 85); }
+    inline ImVec4 Border()       { return Rgb(58, 58, 58); }
+    inline ImVec4 BorderStrong() { return Rgb(82, 82, 82); }
 
-    // Accent
+    // Accent (muted neutral - restrained, no strong/saturated color)
+    inline ImVec4 Accent()       { return Rgb(170, 168, 164); }
+    inline ImVec4 AccentHover()  { return Rgb(200, 198, 194); }
+    inline ImVec4 AccentActive() { return Rgb(132, 130, 126); }
+    inline ImVec4 AccentSoft()   { return Rgb(255, 255, 255, 0.10f); }
 
-    inline ImVec4 Accent() { return Rgb(79, 140, 255); }
-    inline ImVec4 AccentHover() { return Rgb(112, 163, 255); }
-    inline ImVec4 AccentActive() { return Rgb(52, 112, 224); }
-    inline ImVec4 Danger() { return Rgb(239, 98, 98); }
-    inline ImVec4 DangerHover() { return Rgb(246, 128, 128); }
-    inline ImVec4 DangerActive() { return Rgb(204, 78, 78); }
+    inline ImVec4 Danger()       { return Rgb(196, 96, 88); }
+    inline ImVec4 DangerHover()  { return Rgb(214, 118, 110); }
+    inline ImVec4 DangerActive() { return Rgb(168, 74, 68); }
 
     // Text
-
-    inline ImVec4 Text() { return Rgb(226, 230, 238); }
-    inline ImVec4 TextDim() { return Rgb(116, 121, 134); }
+    inline ImVec4 Text()    { return Rgb(228, 226, 222); }
+    inline ImVec4 TextDim() { return Rgb(140, 138, 134); }
 
     inline void Apply()
     {
         ImGuiStyle& style = ImGui::GetStyle();
 
-        // Rounding
-        
-        style.WindowRounding = 0.0f;
-        style.ChildRounding = 4.0f;
-        style.FrameRounding = 4.0f;
-        style.PopupRounding = 6.0f;
-        style.GrabRounding = 3.0f;
-        style.ScrollbarRounding = 9.0f;
-        style.TabRounding = 4.0f;
+        // Rounding - boxy, utilitarian (Unreal/tool feel)
+        style.WindowRounding    = 2.0f;
+        style.ChildRounding     = 2.0f;
+        style.FrameRounding     = 2.0f;
+        style.PopupRounding     = 3.0f;
+        style.GrabRounding      = 2.0f;
+        style.ScrollbarRounding = 4.0f;
+        style.TabRounding       = 2.0f;
 
-        // Sizing
-        
-        style.WindowPadding = ImVec2(10.0f, 10.0f);
-        style.FramePadding = ImVec2(8.0f, 5.0f);
-        style.ItemSpacing = ImVec2(8.0f, 6.0f);
-        style.IndentSpacing = 18.0f;
-        style.ScrollbarSize = 12.0f;
-        style.GrabMinSize = 10.0f;
+        // Sizing - tighter, denser layout
+        style.WindowPadding    = ImVec2(8.0f, 8.0f);
+        style.FramePadding     = ImVec2(6.0f, 4.0f);
+        style.ItemSpacing      = ImVec2(6.0f, 4.0f);
+        style.ItemInnerSpacing = ImVec2(5.0f, 3.0f);
+        style.IndentSpacing    = 16.0f;
+        style.ScrollbarSize    = 13.0f;
+        style.GrabMinSize      = 9.0f;
 
-        // Borders
-        
+        // Borders - defined panels like Unreal
         style.WindowBorderSize = 1.0f;
-        style.PopupBorderSize = 1.0f;
-        style.FrameBorderSize = 0.0f;
-        style.TabBorderSize = 0.0f;
+        style.ChildBorderSize  = 1.0f;
+        style.PopupBorderSize  = 1.0f;
+        style.FrameBorderSize  = 1.0f;
+        style.TabBorderSize    = 1.0f;
 
         style.WindowMenuButtonPosition = ImGuiDir_None;
-        style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
+        style.WindowTitleAlign         = ImVec2(0.0f, 0.5f);
 
-        style.AntiAliasedLines = true;
+        style.AntiAliasedLines       = true;
         style.AntiAliasedLinesUseTex = true;
-        style.AntiAliasedFill = true;
+        style.AntiAliasedFill        = true;
 
-        const ImVec4 accent = Accent();
-        const ImVec4 accentHover = AccentHover();
+        const ImVec4 accent       = Accent();
+        const ImVec4 accentHover  = AccentHover();
         const ImVec4 accentActive = AccentActive();
 
         ImVec4* c = style.Colors;
 
         // Surfaces
-        
         c[ImGuiCol_WindowBg] = Base();
-        c[ImGuiCol_ChildBg] = Sunken();
-        c[ImGuiCol_PopupBg] = Rgb(30, 32, 39, 0.98f);
+        c[ImGuiCol_ChildBg]  = Sunken();
+        c[ImGuiCol_PopupBg]  = Rgb(44, 44, 44, 0.98f);
 
-        c[ImGuiCol_Border] = Border();
+        c[ImGuiCol_Border]       = Border();
         c[ImGuiCol_BorderShadow] = Rgb(0, 0, 0, 0.0f);
 
-        // Inputs
-        
-        c[ImGuiCol_FrameBg] = Sunken();
-        c[ImGuiCol_FrameBgHovered] = Rgb(24, 26, 32);
-        c[ImGuiCol_FrameBgActive] = Rgb(30, 33, 41);
+        // Inputs / frames (recessed, readable)
+        c[ImGuiCol_FrameBg]        = Rgb(24, 24, 24);
+        c[ImGuiCol_FrameBgHovered] = Rgb(32, 32, 32);
+        c[ImGuiCol_FrameBgActive]  = Rgb(38, 38, 38);
 
-        // Title / menu
-        
-        c[ImGuiCol_TitleBg] = Rgb(17, 18, 22);
-        c[ImGuiCol_TitleBgActive] = Rgb(21, 22, 27);
-        c[ImGuiCol_TitleBgCollapsed] = Rgb(17, 18, 22);
-        c[ImGuiCol_MenuBarBg] = Rgb(17, 18, 22);
+        // Title / menu (slightly darker than windows)
+        c[ImGuiCol_TitleBg]          = Rgb(18, 18, 18);
+        c[ImGuiCol_TitleBgActive]    = Rgb(24, 24, 24);
+        c[ImGuiCol_TitleBgCollapsed] = Rgb(18, 18, 18);
+        c[ImGuiCol_MenuBarBg]        = Rgb(26, 26, 26);
 
         // Scrollbar
-        
-        c[ImGuiCol_ScrollbarBg] = Rgb(0, 0, 0, 0.0f);
-        c[ImGuiCol_ScrollbarGrab] = Rgb(54, 57, 67);
-        c[ImGuiCol_ScrollbarGrabHovered] = Rgb(76, 80, 93);
-        c[ImGuiCol_ScrollbarGrabActive] = Rgb(96, 101, 116);
+        c[ImGuiCol_ScrollbarBg]          = Rgb(18, 18, 18, 0.0f);
+        c[ImGuiCol_ScrollbarGrab]        = Rgb(78, 78, 78);
+        c[ImGuiCol_ScrollbarGrabHovered] = Rgb(104, 104, 104);
+        c[ImGuiCol_ScrollbarGrabActive]  = Rgb(130, 130, 130);
 
-        // Accent controls
-        
-        c[ImGuiCol_CheckMark] = accent;
-        c[ImGuiCol_SliderGrab] = accent;
-        c[ImGuiCol_SliderGrabActive] = accentHover;
+        // Accent controls (muted, no strong color)
+        c[ImGuiCol_CheckMark]        = Rgb(215, 212, 206);
+        c[ImGuiCol_SliderGrab]       = Rgb(145, 143, 140);
+        c[ImGuiCol_SliderGrabActive] = Rgb(185, 182, 176);
 
         // Buttons
-        
-        c[ImGuiCol_Button] = Rgb(38, 41, 50);
-        c[ImGuiCol_ButtonHovered] = Rgb(50, 54, 65);
-        c[ImGuiCol_ButtonActive] = accentActive;
+        c[ImGuiCol_Button]        = Rgb(58, 58, 58);
+        c[ImGuiCol_ButtonHovered] = Rgb(72, 72, 72);
+        c[ImGuiCol_ButtonActive]  = Rgb(92, 92, 92);
 
-        // Headers / selectables / menu items
-        
-        c[ImGuiCol_Header] = Rgb(79, 140, 255, 0.20f);
-        c[ImGuiCol_HeaderHovered] = Rgb(255, 255, 255, 0.06f);
-        c[ImGuiCol_HeaderActive] = Rgb(79, 140, 255, 0.38f);
+        // Headers / selectables / menu items (subtle neutral highlight)
+        c[ImGuiCol_Header]        = Rgb(255, 255, 255, 0.10f);
+        c[ImGuiCol_HeaderHovered] = Rgb(255, 255, 255, 0.07f);
+        c[ImGuiCol_HeaderActive]  = Rgb(255, 255, 255, 0.16f);
 
         // Separators / grips
-        
-        c[ImGuiCol_Separator] = Rgb(38, 41, 49);
-        c[ImGuiCol_SeparatorHovered] = accent;
-        c[ImGuiCol_SeparatorActive] = accentHover;
+        c[ImGuiCol_Separator]        = Rgb(52, 52, 52);
+        c[ImGuiCol_SeparatorHovered] = Rgb(120, 118, 112);
+        c[ImGuiCol_SeparatorActive]  = accent;
 
-        c[ImGuiCol_ResizeGrip] = Rgb(79, 140, 255, 0.15f);
-        c[ImGuiCol_ResizeGripHovered] = Rgb(79, 140, 255, 0.55f);
-        c[ImGuiCol_ResizeGripActive] = Rgb(79, 140, 255, 0.85f);
+        c[ImGuiCol_ResizeGrip]        = Rgb(255, 255, 255, 0.06f);
+        c[ImGuiCol_ResizeGripHovered] = Rgb(255, 255, 255, 0.18f);
+        c[ImGuiCol_ResizeGripActive]  = Rgb(255, 255, 255, 0.28f);
 
-        // Tabs
-        
-        c[ImGuiCol_Tab] = Rgb(18, 19, 23);
-        c[ImGuiCol_TabHovered] = Rgb(40, 43, 52);
-        c[ImGuiCol_TabActive] = Rgb(30, 32, 39);
-        c[ImGuiCol_TabUnfocused] = Rgb(17, 18, 21);
-        c[ImGuiCol_TabUnfocusedActive] = Rgb(25, 27, 33);
+        // Tabs (Unreal-ish: dark inactive, lighter active)
+        c[ImGuiCol_Tab]                = Rgb(24, 24, 24);
+        c[ImGuiCol_TabHovered]         = Rgb(66, 66, 66);
+        c[ImGuiCol_TabActive]          = Rgb(56, 56, 56);
+        c[ImGuiCol_TabUnfocused]       = Rgb(20, 20, 20);
+        c[ImGuiCol_TabUnfocusedActive] = Rgb(44, 44, 44);
 
         // Docking
-        
-        c[ImGuiCol_DockingPreview] = Rgb(79, 140, 255, 0.35f);
-        c[ImGuiCol_DockingEmptyBg] = Rgb(14, 15, 18);
+        c[ImGuiCol_DockingPreview] = Rgb(180, 176, 168, 0.30f);
+        c[ImGuiCol_DockingEmptyBg] = Rgb(14, 14, 14);
 
         // Text
-        
-        c[ImGuiCol_Text] = Text();
-        c[ImGuiCol_TextDisabled] = TextDim();
-        c[ImGuiCol_TextSelectedBg] = Rgb(79, 140, 255, 0.35f);
-        c[ImGuiCol_NavHighlight] = accent;
+        c[ImGuiCol_Text]           = Text();
+        c[ImGuiCol_TextDisabled]   = TextDim();
+        c[ImGuiCol_TextSelectedBg] = Rgb(160, 156, 148, 0.28f);
+        c[ImGuiCol_NavHighlight]   = Rgb(170, 168, 164);
 
-        c[ImGuiCol_ModalWindowDimBg] = Rgb(0, 0, 0, 0.55f);
+        c[ImGuiCol_ModalWindowDimBg] = Rgb(0, 0, 0, 0.60f);
 
         // Tables
+        c[ImGuiCol_TableHeaderBg]     = Rgb(44, 44, 44);
+        c[ImGuiCol_TableBorderStrong] = Rgb(62, 62, 62);
+        c[ImGuiCol_TableBorderLight]  = Rgb(48, 48, 48);
+        c[ImGuiCol_TableRowBg]        = Rgb(0, 0, 0, 0.0f);
+        c[ImGuiCol_TableRowBgAlt]     = Rgb(255, 255, 255, 0.025f);
 
-        c[ImGuiCol_TableHeaderBg] = Rgb(25, 27, 32);
-        c[ImGuiCol_TableBorderStrong] = Border();
-        c[ImGuiCol_TableBorderLight] = Rgb(30, 32, 38);
-        c[ImGuiCol_TableRowBg] = Rgb(0, 0, 0, 0.0f);
-        c[ImGuiCol_TableRowBgAlt] = Rgb(255, 255, 255, 0.02f);
+        // Misc
+        c[ImGuiCol_DragDropTarget]        = Rgb(200, 196, 188, 0.85f);
+        c[ImGuiCol_NavWindowingHighlight] = Rgb(255, 255, 255, 0.70f);
+        c[ImGuiCol_NavWindowingDimBg]     = Rgb(0, 0, 0, 0.35f);
+        c[ImGuiCol_PlotLines]             = accent;
+        c[ImGuiCol_PlotLinesHovered]      = accentHover;
+        c[ImGuiCol_PlotHistogram]         = Rgb(140, 136, 128);
+        c[ImGuiCol_PlotHistogramHovered]  = accentHover;
     }
 }

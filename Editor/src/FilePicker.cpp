@@ -374,7 +374,7 @@ bool Nova::Editor::DrawFilePicker(
     std::sort(dirs.begin(), dirs.end());
     std::sort(files.begin(), files.end());
 
-    const ImVec4 folderCol = ImVec4(0.95f, 0.75f, 0.20f, 1.00f);
+    const ImVec4 folderCol = ImVec4(0.78f, 0.76f, 0.70f, 1.00f);
     const ImVec4 fileCol = ImGui::GetStyleColorVec4(ImGuiCol_Text);
 
     for (auto& d : dirs)

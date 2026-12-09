@@ -55,15 +55,15 @@ const char* AssetBrowserPanel::assetTypeLabel(AssetType t, bool isDir) const
 
 ImVec4 AssetBrowserPanel::assetTypeColor(AssetType t, bool isDir) const
 {
-    if (isDir) return ImVec4(0.92f, 0.72f, 0.20f, 1.0f); // Amber / Yellow
+    if (isDir) return ImVec4(0.78f, 0.74f, 0.66f, 1.0f); // Folder (muted sand)
     switch (t)
     {
-    case AssetType::Texture: return ImVec4(0.15f, 0.55f, 0.95f, 1.0f); // Blue
-    case AssetType::Scene:   return ImVec4(0.95f, 0.50f, 0.15f, 1.0f); // Orange
-    case AssetType::Font:    return ImVec4(0.15f, 0.80f, 0.85f, 1.0f); // Cyan
-    case AssetType::Audio:   return ImVec4(0.85f, 0.25f, 0.65f, 1.0f); // Magenta
-    case AssetType::Script:  return ImVec4(0.25f, 0.75f, 0.35f, 1.0f); // Green
-    default:                 return ImVec4(0.50f, 0.52f, 0.58f, 1.0f); // Gray
+    case AssetType::Texture: return ImVec4(0.70f, 0.74f, 0.80f, 1.0f); // Cool gray
+    case AssetType::Scene:   return ImVec4(0.82f, 0.78f, 0.70f, 1.0f); // Warm off-white
+    case AssetType::Font:    return ImVec4(0.76f, 0.72f, 0.68f, 1.0f); // Stone
+    case AssetType::Audio:   return ImVec4(0.74f, 0.70f, 0.74f, 1.0f); // Muted mauve-gray
+    case AssetType::Script:  return ImVec4(0.66f, 0.78f, 0.68f, 1.0f); // Muted green
+    default:                 return ImVec4(0.62f, 0.62f, 0.62f, 1.0f); // Gray
     }
 }
 

@@ -488,7 +488,7 @@ void ProjectLauncher::Draw(
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
 
         if (ImGui::Button("New Project", ImVec2(newW, 0.0f)))
             m_openNewModal = true;
@@ -1003,7 +1003,7 @@ void ProjectLauncher::Draw(
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
 
         const bool createClicked = ImGui::Button("Create Project", ImVec2(createW, 0.0f));
 
@@ -1058,7 +1058,7 @@ void ProjectLauncher::Draw(
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::Danger());
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.96f, 0.44f, 0.44f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.32f, 0.32f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
 
         if (ImGui::Button("Move to Recycle Bin", ImVec2(200.0f, 0.0f)))
         {

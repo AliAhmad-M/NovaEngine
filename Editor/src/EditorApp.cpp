@@ -258,7 +258,7 @@ void EditorApp::endFrame()
     int w, h;
     glfwGetFramebufferSize(m_nativeWindow, &w, &h);
     glViewport(0, 0, w, h);
-    glClearColor(0.06f, 0.06f, 0.08f, 1.0f);
+    glClearColor(0.10f, 0.10f, 0.10f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

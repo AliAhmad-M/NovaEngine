@@ -104,10 +104,10 @@ void ConsolePanel::Draw()
         const char* prefix;
         switch (entry.level)
         {
-        case Nova::LogLevel::Info:  color = ImVec4(0.6f, 0.8f, 1.0f, 1.0f);   prefix = "[INFO] ";  break;
-        case Nova::LogLevel::Warn:  color = ImVec4(1.0f, 0.85f, 0.0f, 1.0f);  prefix = "[WARN] ";  break;
-        case Nova::LogLevel::Error: color = ImVec4(1.0f, 0.4f, 0.4f, 1.0f);   prefix = "[ERROR] "; break;
-        default:                    color = ImVec4(0.86f, 0.86f, 0.86f, 1.0f); prefix = "[LOG] ";   break;
+        case Nova::LogLevel::Info:  color = ImVec4(0.74f, 0.80f, 0.74f, 1.0f); prefix = "[INFO] ";  break;
+        case Nova::LogLevel::Warn:  color = ImVec4(0.86f, 0.78f, 0.58f, 1.0f); prefix = "[WARN] ";  break;
+        case Nova::LogLevel::Error: color = ImVec4(0.92f, 0.58f, 0.56f, 1.0f); prefix = "[ERROR] "; break;
+        default:                    color = ImVec4(0.84f, 0.82f, 0.78f, 1.0f); prefix = "[LOG] ";   break;
         }
 
         // Striped background

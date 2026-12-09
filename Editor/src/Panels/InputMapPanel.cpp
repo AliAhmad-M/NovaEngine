@@ -302,7 +302,7 @@ void InputMapPanel::drawToolbar()
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
     if (ImGui::Button("+ Add Action"))
     {
         m_newAction[0] = '\0';
@@ -497,7 +497,7 @@ void InputMapPanel::drawAddBindingPopup()
     ImGui::SameLine();
 
     ImGui::TextColored(
-        ImVec4(0.44f, 0.70f, 1.0f, 1.0f),
+        ImVec4(0.78f, 0.76f, 0.72f, 1.0f),
         "%s",
         glfwKeyName(m_newKey)
     );
@@ -507,7 +507,7 @@ void InputMapPanel::drawAddBindingPopup()
     if (m_waitingForKey)
     {
         ImGui::TextColored(
-            ImVec4(1.0f, 0.80f, 0.30f, 1.0f),
+            ImVec4(0.70f, 0.68f, 0.64f, 1.0f),
             "Listening... Press any key or mouse button."
         );
 
@@ -584,7 +584,7 @@ void InputMapPanel::drawEditBindingPopup()
     ImGui::SameLine();
 
     ImGui::TextColored(
-        ImVec4(0.44f, 0.70f, 1.0f, 1.0f),
+        ImVec4(0.78f, 0.76f, 0.72f, 1.0f),
         "%s",
         glfwKeyName(m_editKey)
     );
@@ -594,7 +594,7 @@ void InputMapPanel::drawEditBindingPopup()
     if (m_waitingForKey)
     {
         ImGui::TextColored(
-            ImVec4(1.0f, 0.80f, 0.30f, 1.0f),
+            ImVec4(0.70f, 0.68f, 0.64f, 1.0f),
             "Listening... Press any key or mouse button."
         );
 

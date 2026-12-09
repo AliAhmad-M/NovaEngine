@@ -689,7 +689,7 @@ void ScenePanel::drawSceneToolBar()
                 ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
             }
 
             const bool clicked = ImGui::Button(label, ImVec2(28.0f, 0.0f));
@@ -752,7 +752,7 @@ void ScenePanel::drawSceneToolBar()
         ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
         if (ImGui::Button("Build & Run"))
             buildAndRunGame();
         ImGui::SameLine();
@@ -796,7 +796,7 @@ void ScenePanel::drawGrid()
         if (x < origin.x) continue;
         float worldX = off.x + (x - origin.x) / zoom;
         bool  isYAxis = (std::abs(worldX) < 0.5f / zoom);
-        ImU32 col = isYAxis ? IM_COL32(100, 180, 255, 200) : lineColor;
+        ImU32 col = isYAxis ? IM_COL32(140, 196, 120, 200) : lineColor;
         float thick = isYAxis ? 2.0f : 1.0f;
         dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + size.y), col, thick);
     }
@@ -1346,13 +1346,13 @@ void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)
         true
     );
 
-    // Dynamic = green, Static = blue, Sensor = yellow
-    const ImU32 dynamicFill = IM_COL32(80, 220, 120, 55);
-    const ImU32 dynamicLine = IM_COL32(80, 220, 120, 220);
-    const ImU32 staticFill = IM_COL32(120, 200, 255, 45);
-    const ImU32 staticLine = IM_COL32(120, 200, 255, 200);
-    const ImU32 sensorFill = IM_COL32(255, 200, 80, 45);
-    const ImU32 sensorLine = IM_COL32(255, 200, 80, 210);
+    // Dynamic = muted green, Static = neutral gray, Sensor = muted warm gray
+    const ImU32 dynamicFill = IM_COL32(110, 180, 120, 50);
+    const ImU32 dynamicLine = IM_COL32(120, 190, 130, 210);
+    const ImU32 staticFill  = IM_COL32(160, 160, 155, 40);
+    const ImU32 staticLine  = IM_COL32(185, 185, 180, 190);
+    const ImU32 sensorFill  = IM_COL32(190, 180, 150, 40);
+    const ImU32 sensorLine  = IM_COL32(210, 200, 170, 200);
 
     constexpr float DEG_TO_RAD = 3.14159265358979323846f / 180.0f;
 
@@ -1521,7 +1521,7 @@ void ScenePanel::DrawViewOutlines(ImVec2 imgMin, ImVec2 imgSize)
         dl->AddRect(
             toScreen(camPos.x, camPos.y),
             toScreen(camPos.x + width, camPos.y + height),
-            IM_COL32(100, 220, 255, 210),
+            IM_COL32(200, 196, 188, 200),
             0.0f, 0, 2.0f
         );
     }
@@ -1531,7 +1531,7 @@ void ScenePanel::DrawViewOutlines(ImVec2 imgMin, ImVec2 imgSize)
         dl->AddRect(
             toScreen(0.0f, 0.0f),
             toScreen(gameWidth, gameHeight),
-            IM_COL32(255, 255, 100, 160),
+            IM_COL32(200, 196, 188, 160),
             0.0f, 0, 2.0f
         );
     }

@@ -47,7 +47,7 @@ static void PropLabel(const char* label)
 {
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.68f, 0.70f, 0.74f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
     ImGui::TableSetColumnIndex(1);
@@ -375,21 +375,22 @@ void InspectorPanel::Draw()
         // Fetch component again
         tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
 
-        // Rebuild it if needed
+        // Rebuild it if needed.
+        // IMPORTANT: do NOT bake/render tile layers here (inspector draw) — it breaks the scene FBO/renderer state.
+        // Recreate the component and let TilemapSystem2D::OnEntityAdded rebuild children.
         if (tm && tm->NeedsRebuild() && !ImGui::IsAnyItemActive())
         {
-            // Clear the flag first
             tm->ClearRebuildFlag();
 
-            // Copy everything out
-            std::string mapPath = tm->GetSourceMapPath();
-            std::vector<TilesetSource2D> tilesets = tm->GetTilesetSources();
-            int tileW = tm->GetTileWidth();
-            int tileH = tm->GetTileHeight();
-            int collisionLayer = tm->collisionLayer;
-            std::string collisionGids = tm->collisionGids;
-            std::string pendingTex = tm->pendingTexturePath;
-            int pendingGid = tm->pendingFirstgid;
+            // Copy settings needed to rebuild
+            const std::string mapPath = tm->GetSourceMapPath();
+            const std::vector<TilesetSource2D> tilesets = tm->GetTilesetSources();
+            const int tileW = tm->GetTileWidth();
+            const int tileH = tm->GetTileHeight();
+            const int collisionLayer = tm->collisionLayer;
+            const std::string collisionGids = tm->collisionGids;
+            const std::string pendingTex = tm->pendingTexturePath;
+            const int pendingGid = tm->pendingFirstgid;
 
             if (!tilesets.empty() && !mapPath.empty())
             {

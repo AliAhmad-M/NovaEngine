@@ -46,6 +46,7 @@ namespace Nova
                     m_systemManager->OnEntitySignatureChanged(entity, signature);
                 };
         }
+
         std::function<bool()> SnapshotEntity(EntityID entity)
         {
             Signature signature = m_entityManager->GetSignature(entity);
@@ -63,6 +64,7 @@ namespace Nova
                     return true;
                 };
         }
+
         void Init()
         {
             Debug::LogInfo("Initializing ECS...");

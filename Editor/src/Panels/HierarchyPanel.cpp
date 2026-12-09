@@ -128,15 +128,15 @@ HierarchyPanel::HierarchyPanel(EditorContext* ctx) : m_ctxRef(ctx)
 
 void HierarchyPanel::drawSearchBar()
 {
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, 5.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.13f, 0.13f, 0.15f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.16f, 0.16f, 0.19f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.18f, 0.19f, 0.22f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.45f, 0.45f, 0.48f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, Theme::Sunken());
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, Theme::Raised());
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, Theme::RaisedHover());
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, Theme::TextDim());
 
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##search", "Search...",
+    ImGui::InputTextWithHint("##search", "Search scene...",
         m_searchBuffer, sizeof(m_searchBuffer));
 
     ImGui::PopStyleColor(4);
@@ -203,12 +203,12 @@ void HierarchyPanel::drawCreateButton()
 {
     if (!m_ctxRef->activeSceneRef) return;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 5.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.21f, 0.24f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.27f, 0.28f, 0.32f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.32f, 0.33f, 0.38f, 1.00f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.88f, 0.88f, 0.90f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Raised());
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::RaisedHover());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Text());
 
     if (ImGui::Button("+  Add Entity", ImVec2(-1.0f, 28.0f)))
         createEntity(NO_PARENT);
