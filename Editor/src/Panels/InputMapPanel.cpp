@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cstring>
 #include <cstdio>
+#include <memory>
 
 using namespace Nova::Editor;
 
@@ -322,9 +323,10 @@ void InputMapPanel::drawToolbar()
     {
         if (hasSelection)
         {
+            auto before = m_bindings;
             m_bindings.erase(m_bindings.begin() + m_selectedIndex);
             m_selectedIndex = -1;
-            applyBindings();
+            commitChange(before);
         }
     }
 
@@ -379,6 +381,7 @@ void InputMapPanel::drawBindingList()
             ImGui::TableHeadersRow();
 
             int deleteIdx = -1;
+            auto beforeDelete = m_bindings;
             int visibleCount = 0;
 
             for (int i = 0; i < (int)m_bindings.size(); i++)
@@ -450,7 +453,7 @@ void InputMapPanel::drawBindingList()
                     m_selectedIndex = -1;
                 else if (m_selectedIndex > deleteIdx)
                     --m_selectedIndex;
-                applyBindings();
+                commitChange(beforeDelete);
             }
 
             if (visibleCount == 0)
@@ -535,13 +538,12 @@ void InputMapPanel::drawAddBindingPopup()
     if (ImGui::Button("Add", ImVec2(90, 0)))
     {
         BindingEntry entry;
-
         entry.action = m_newAction;
         entry.glfwKey = m_newKey;
 
+        auto before = m_bindings;
         m_bindings.push_back(entry);
-
-        applyBindings();
+        commitChange(before);
 
         m_waitingForKey = false;
         ImGui::CloseCurrentPopup();
@@ -620,9 +622,9 @@ void InputMapPanel::drawEditBindingPopup()
 
     if (ImGui::Button("Save", ImVec2(90, 0)))
     {
+        auto before = m_bindings;
         b.glfwKey = m_editKey;
-
-        applyBindings();
+        commitChange(before);
 
         m_editingIndex = -1;
         m_waitingForKey = false;
@@ -654,6 +656,26 @@ void InputMapPanel::pushToInputMap()
     m_inputMap->ClearBindings();
     for (const auto& b : m_bindings)
         m_inputMap->Bind(b.action, b.glfwKey);
+}
+
+void InputMapPanel::commitChange(const std::vector<BindingEntry>& before)
+{
+    std::vector<BindingEntry> after = m_bindings;
+
+    // Execute() runs the redo lambda once, which applies and saves the change
+    m_ctx->history.Execute(std::make_unique<LambdaCommand>(
+        [this, after]
+        {
+            m_bindings = after;
+            m_selectedIndex = -1;
+            applyBindings();
+        },
+        [this, before]
+        {
+            m_bindings = before;
+            m_selectedIndex = -1;
+            applyBindings();
+        }));
 }
 
 void InputMapPanel::applyBindings()

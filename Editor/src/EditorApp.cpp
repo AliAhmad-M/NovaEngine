@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <cstring>
 
 using namespace Nova;
 using namespace Nova::Editor;
@@ -159,6 +160,24 @@ void EditorApp::Run()
                 m_ctx.history.Redo();
                 markSceneDirty();
             }
+        }
+
+        // Entity shortcuts only act when the Hierarchy or Scene window has focus
+        auto focusedIn = [](const char* name)
+            {
+                ImGuiWindow* w = ImGui::GetCurrentContext()->NavWindow;
+                return w && w->RootWindow && std::strcmp(w->RootWindow->Name, name) == 0;
+            };
+
+        if ((focusedIn("Hierarchy") || focusedIn("Scene")) &&
+            !io.WantTextInput && !ImGui::IsAnyItemActive() && m_hierarchyPanel)
+        {
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) m_hierarchyPanel->CopySelected();
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false)) m_hierarchyPanel->Paste();
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) m_hierarchyPanel->DuplicateSelected();
+            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) m_hierarchyPanel->DeleteSelected();
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) m_hierarchyPanel->SelectAll();
+            if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F2, false)) m_hierarchyPanel->BeginRename();
         }
 
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B)) buildScripts();

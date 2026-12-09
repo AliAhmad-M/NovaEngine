@@ -6,9 +6,16 @@
 #include <Physics/Systems/RigidBodySystem2D.h>
 #include <algorithm>
 #include <imgui.h>
+#include <memory>
+#include <functional>
 
 using namespace Nova;
 using namespace Nova::Editor;
+
+static PhysicsSettings s_physBefore;
+static bool            s_physPending = false;
+static WindowSettings  s_winBefore;
+static bool            s_winPending = false;
 
 ProjectSettingsPanel::ProjectSettingsPanel(EditorContext* ctx)
     : m_ctx(ctx)
@@ -41,6 +48,7 @@ void ProjectSettingsPanel::applyPhysicsToEngine()
 }
 
 void ProjectSettingsPanel::DrawPhysics(bool& open)
+
 {
     if (!m_settings)
         m_settings = Services::Fetch<ProjectSettings>();
@@ -66,6 +74,10 @@ void ProjectSettingsPanel::DrawPhysics(bool& open)
 
     PhysicsSettings& p = m_settings->Physics();
     bool changed = false;
+
+    // Snapshot before any widget can edit this frame
+    if (!s_physPending && !ImGui::IsAnyItemActive())
+        s_physBefore = p;
 
     ImGui::TextDisabled("2D Physics Simulation (Box2D)");
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -165,6 +177,25 @@ void ProjectSettingsPanel::DrawPhysics(bool& open)
     {
         applyPhysicsToEngine();
         m_settings->Save();
+        s_physPending = true;
+    }
+
+    if (s_physPending && !ImGui::IsAnyItemActive())
+    {
+        s_physPending = false;
+        ProjectSettings* settings = m_settings;
+        PhysicsSettings before = s_physBefore;
+        PhysicsSettings after = p;
+        auto apply = [this, settings](const PhysicsSettings& v)
+            {
+                settings->Physics() = v;
+                applyPhysicsToEngine();
+                settings->Save();
+            };
+        m_ctx->history.Execute(std::make_unique<LambdaCommand>(
+            [apply, after] { apply(after); },
+            [apply, before] { apply(before); }));
+        s_physBefore = after;
     }
 
     ImGui::End();
@@ -196,6 +227,9 @@ void ProjectSettingsPanel::DrawResolution(bool& open)
 
     WindowSettings& w = m_settings->Window();
     bool changed = false;
+
+        if (!s_winPending && !ImGui::IsAnyItemActive())
+        s_winBefore = w;
 
     ImGui::TextDisabled("Game Window & Viewport Settings");
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -378,7 +412,27 @@ void ProjectSettingsPanel::DrawResolution(bool& open)
     ImGui::PopStyleVar(2);
 
     if (changed)
+    {
         m_settings->Save();
+        s_winPending = true;
+    }
+
+    if (s_winPending && !ImGui::IsAnyItemActive())
+    {
+        s_winPending = false;
+        ProjectSettings* settings = m_settings;
+        WindowSettings before = s_winBefore;
+        WindowSettings after = w;
+        auto apply = [settings](const WindowSettings& v)
+            {
+                settings->Window() = v;
+                settings->Save();
+            };
+        m_ctx->history.Execute(std::make_unique<LambdaCommand>(
+            [apply, after] { apply(after); },
+            [apply, before] { apply(before); }));
+        s_winBefore = after;
+    }
 
     ImGui::End();
 }

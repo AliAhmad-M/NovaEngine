@@ -26,6 +26,7 @@ namespace Nova::Editor
         std::string tempPath;
         bool isDirty = false;
         std::unique_ptr<Scene> scene;
+        bool isNew = false;
     };
 
     class ScenePanel
@@ -98,6 +99,12 @@ namespace Nova::Editor
 
         // Converts a screen space ImGui delta into world space and applies it to the editor camera
         void panEditorCamera(float dx, float dy);
+
+        void drawClosePrompt();
+        bool saveTab(SceneTab& tab);
+
+        int  m_pendingClose = -1;
+        bool m_openClosePopup = false;
 
         EditorContext* m_ctxRef = nullptr;
 

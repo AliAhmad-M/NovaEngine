@@ -64,7 +64,6 @@ namespace Nova
                     return true;
                 };
         }
-
         void Init()
         {
             Debug::LogInfo("Initializing ECS...");

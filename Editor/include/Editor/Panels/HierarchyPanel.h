@@ -16,11 +16,27 @@ namespace Nova::Editor
         void Draw();
         void SetWindowFlags(ImGuiWindowFlags flags) { m_windowFlags = flags; }
 
+        void CopySelected();
+        void Paste();
+        void DuplicateSelected();
+        void DeleteSelected();
+        void SelectAll();
+        void BeginRename();
+
     private:
         int  m_renamingEntity = -1;
         char m_renameBuffer[128] = {};
         char m_searchBuffer[128] = {};
         EntityID m_pendingCreateParent = NO_PARENT;
+        EntityID m_selectAnchor = NO_PARENT;
+        EntityID m_pendingCollapse = NO_PARENT;
+
+        void syncSelection();
+        bool isSelected(EntityID id) const;
+        void selectOnly(EntityID id);
+        void handleClick(EntityID id);
+        std::vector<EntityID> topLevelSelection();
+        void deleteTrees(const std::vector<EntityID>& roots);
 
 
         void drawEntityList();
@@ -30,10 +46,11 @@ namespace Nova::Editor
         void drawEntityNode(SceneEntity& node, std::vector<SceneEntity>& entities);
         void drawSearchBar();
         void processPending();
-        void deleteEntityRecursive(EntityID id);
 
         enum class DropZone { Into, Before, After };
         enum class PendingType { None, Create, Delete, Move };
+
+        bool m_renameFocus = false;
 
         struct PendingAction
         {
@@ -42,6 +59,22 @@ namespace Nova::Editor
             EntityID    target = 0;             // Move only
             DropZone    zone = DropZone::Into;  // Move only
         };
+
+        struct ClipNode
+        {
+            std::string name;
+            int parent;                        // index in the clipboard, -1 for a root
+            std::function<EntityID()> make;
+            EntityID srcParent = NO_PARENT;    // original parent (roots only)
+        };
+
+        void pasteNodes(const std::vector<ClipNode>& nodes, EntityID parent, bool keepParents);
+        std::vector<ClipNode> m_clipboard;
+        bool m_duplicateRequested = false;
+
+        void collectSubtree(EntityID id, int parentIdx, std::vector<ClipNode>& out);
+        void pasteNodes(const std::vector<ClipNode>& nodes, EntityID parent);
+        void deleteTree(EntityID id);
 
         PendingAction m_pending;
 
