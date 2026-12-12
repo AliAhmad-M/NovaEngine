@@ -7,6 +7,7 @@
 namespace Nova
 {
     static constexpr EntityID NO_PARENT = static_cast<EntityID>(-1);
+
     /**
      * @brief Stores metadata for an entity loaded from a scene.
      */

@@ -157,6 +157,27 @@
     <Image Include="assets\icons\icon_texture.png">
       <Filter>Resource Files</Filter>
     </Image>
+    <Image Include="assets\icons\atom.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="assets\icons\file.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="assets\icons\folder.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="assets\icons\grid.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="assets\icons\script.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="assets\icons\image.png">
+      <Filter>Resource Files</Filter>
+    </Image>
+    <Image Include="assets\icons\move.png">
+      <Filter>Resource Files</Filter>
+    </Image>
   </ItemGroup>
   <ItemGroup>
     <None Include="imgui.ini" />

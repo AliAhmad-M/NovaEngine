@@ -137,20 +137,22 @@ namespace Nova
         GLuint m_shader = 0;
         GLuint m_whiteTexture = 0;
         GLuint m_currentTexture = 0;
+        GLint m_projLoc = -1;
 
         std::vector<SpriteInstance> m_instanceBatch;
         static const size_t MAX_QUADS = 2000;
 
-        // Compiles and links a vertex and fragment shader into a program.
         /**
-         * @brief Executes the createShaderProgram operation.
+         * @brief Creates and compiles OpenGL shader programs.
          * @param vertexSrc Parameter value.
          * @param fragmentSrc Parameter value.
          * @return Result value.
          */
         GLuint createShaderProgram(const char* vertexSrc, const char* fragmentSrc);
 
-        // Pushes one quad into the instance batch.
+		/**
+		 * @brief Pushes a single quad into the instance batch.
+		 */
         void pushQuad(GLuint texture, Vector2 pos, Vector2 size, float rotation,
             float tx, float ty, float tw, float th, const Color& color, float depth);
     };

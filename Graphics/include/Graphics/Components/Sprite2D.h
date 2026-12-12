@@ -22,6 +22,21 @@ namespace Nova
     };
 
     /**
+     * @brief Cached sprite 2d animation data that is invalidated by copy/move.
+     */
+    struct Sprite2DAnimCache
+    {
+        mutable const Sprite2DAnimationData* ptr = nullptr;
+        mutable bool valid = false;
+
+        Sprite2DAnimCache() = default;
+        Sprite2DAnimCache(const Sprite2DAnimCache&) noexcept {}
+        Sprite2DAnimCache(Sprite2DAnimCache&&) noexcept {}
+        Sprite2DAnimCache& operator=(const Sprite2DAnimCache&) noexcept { ptr = nullptr; valid = false; return *this; }
+        Sprite2DAnimCache& operator=(Sprite2DAnimCache&&) noexcept { ptr = nullptr; valid = false; return *this; }
+    };
+
+    /**
      * @brief Sprite component for rendering 2D textures with animation support.
      */
     struct Sprite2D
@@ -68,6 +83,11 @@ namespace Nova
             }
         }
 
+		/**
+		 * @brief Invalidates animation cache, call if animations are modified directly.
+		 */
+        void InvalidateAnimationCache() { m_animCache.valid = false; }
+
         /**
          * @brief Add or override an animation.
          * @param name Animation name.
@@ -83,6 +103,7 @@ namespace Nova
             }
 
             animations[name] = Sprite2DAnimationData(frames, speed);
+            InvalidateAnimationCache();
         }
 
         /**
@@ -96,20 +117,25 @@ namespace Nova
                 Debug::LogWarn("Animation '%s' does not exist", name.c_str());
                 return;
             }
+
             m_animation = name;
+            InvalidateAnimationCache();
         }
 
         /**
          * @brief Delete an animation.
          * @param name Animation name to remove.
          */
-        void DelAnimation(const std::string& name) {
+        void DelAnimation(const std::string& name)
+        {
             if (animations.find(name) == animations.end())
             {
                 Debug::LogWarn("Animation '%s' does not exist", name.c_str());
                 return;
             }
+
             animations.erase(name);
+            InvalidateAnimationCache();
         }
 
         /**
@@ -117,6 +143,29 @@ namespace Nova
          * @return Current animation name.
          */
         const std::string& GetAnimation() const { return m_animation; }
+
+		/**
+		 * @brief Get the current animation data.
+		 * @return Pointer to the current animation data, or nullptr if not found.
+		 */
+        const Sprite2DAnimationData* GetActiveAnimation() const
+        {
+            if (!m_animCache.valid)
+            {
+                m_animCache.ptr = nullptr;
+
+                if (m_animation != "none")
+                {
+                    auto it = animations.find(m_animation);
+                    if (it != animations.end() && !it->second.frames.empty())
+                        m_animCache.ptr = &it->second;
+                }
+
+                m_animCache.valid = true;
+            }
+
+            return m_animCache.ptr;
+        }
 
         /**
          * @brief Get texture width in pixels.
@@ -162,5 +211,6 @@ namespace Nova
 
     private:
         std::string m_animation = "none";
+        Sprite2DAnimCache m_animCache;
     };
 }

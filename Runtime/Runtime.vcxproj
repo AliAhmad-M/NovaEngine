@@ -140,6 +140,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="include\Runtime\Engine.h" />
+    <ClInclude Include="include\Runtime\FrameProfiler.h" />
     <ClInclude Include="include\Runtime\Scene\SceneLoader.h" />
     <ClInclude Include="include\Runtime\Scene\SceneManager.h" />
     <ClInclude Include="include\Runtime\ContentLoader.h" />

@@ -10,47 +10,40 @@ namespace Nova
 {
     static constexpr float PHYSICS_PPM = 64.0f;
 
-    /**
-     * @brief How a body is simulated
-     *  Static    - never moves, other bodies collide with it
-     *  Dynamic   - fully simulated (forces, gravity, collisions)
-     *  Kinematic - moved by code
-     */
+    /** @brief Defines how a 2D physics body is simulated (Static, Dynamic, or Kinematic). */
     enum class RigidBodyType2D { Static = 0, Dynamic = 1, Kinematic = 2 };
 
-    /**
-     * @brief Represents a 2D rigid body component backed by Box2D.
-     */
+    /** @brief Represents a 2D rigid body component backed by Box2D. */
     struct RigidBody2D
     {
     public:
-        b2BodyId  body    = b2_nullBodyId;
+        b2BodyId  body = b2_nullBodyId;
         b2ShapeId fixture = b2_nullShapeId;
 
         Vector2 centerOffset;
-        Vector2 normal   = Vector2::ZERO;
+        Vector2 normal = Vector2::ZERO;
         bool isColliding = false;
 
-        Vector2 moveVelocity  = Vector2::ZERO;
+        Vector2 moveVelocity = Vector2::ZERO;
         Vector2 slideVelocity = Vector2::ZERO;
-        bool moveRequested    = false;
+        bool moveRequested = false;
 
         Vector2 lastSyncedPosition;
-        float   lastSyncedRotation  = 0.0f;
-        Vector2 lastSyncedScale     = Vector2(1.0f, 1.0f);
+        float   lastSyncedRotation = 0.0f;
+        Vector2 lastSyncedScale = Vector2(1.0f, 1.0f);
 
         /**
-         * @brief Creates a circular physics body.
-         * @param centerOffset Shifting offset from the entity's position, in pixels.
-         * @param r The full radius of the circle, in pixels.
-         * @param type Static, Dynamic or Kinematic simulation mode.
-         * @param isSensor If true, objects pass right through it but still trigger collision events.
-         * @param density Mass per unit volume in kilograms per meter squared (volume = area in 2D).
-         * @param restitution How bouncy the body is, from 0 to 1.
-         * @param friction How slippery the surface is, from 0 to 1.
-         * @param lockRotation If true, prevents forces from making the body rotate.
-         * @param linearDamping Damping applied to linear velocity, reduces speed over time.
-         * @param angularDamping Damping applied to angular velocity, reduces rotation over time.
+         * @brief Creates a circular 2D physics body.
+         * @param centerOffset Shifting offset from the entity's position in pixels.
+         * @param r Full radius of the circle in pixels.
+         * @param type Static, Dynamic, or Kinematic simulation mode.
+         * @param isSensor If true, objects pass through without collision resolution while still triggering events.
+         * @param density Mass per unit area in kilograms per meter squared.
+         * @param restitution Bounciness coefficient clamped between 0 and 1.
+         * @param friction Surface friction coefficient clamped between 0 and 1.
+         * @param lockRotation If true, prevents forces from rotating the body.
+         * @param linearDamping Damping applied to reduce linear velocity over time.
+         * @param angularDamping Damping applied to reduce angular velocity over time.
          */
         RigidBody2D(
             const Vector2& centerOffset,
@@ -81,18 +74,18 @@ namespace Nova
         }
 
         /**
-         * @brief Creates a box-shaped physics body.
-         * @param centerOffset Shifting offset from the entity's position, in pixels.
-         * @param w The total width of the box, in pixels.
-         * @param h The total height of the box, in pixels.
-         * @param type Static, Dynamic or Kinematic simulation mode.
-         * @param isSensor If true, objects pass right through it but still trigger collision events.
-         * @param density Mass per unit volume in kilograms per meter squared (volume = area in 2D).
-         * @param restitution How bouncy the body is, from 0 to 1.
-         * @param friction How slippery the surface is, from 0 to 1.
-         * @param lockRotation If true, prevents forces from making the body rotate.
-         * @param linearDamping Damping applied to linear velocity, reduces speed over time.
-         * @param angularDamping Damping applied to angular velocity, reduces rotation over time.
+         * @brief Creates a box-shaped 2D physics body.
+         * @param centerOffset Shifting offset from the entity's position in pixels.
+         * @param w Total width of the box in pixels.
+         * @param h Total height of the box in pixels.
+         * @param type Static, Dynamic, or Kinematic simulation mode.
+         * @param isSensor If true, objects pass through without collision resolution while still triggering events.
+         * @param density Mass per unit area in kilograms per meter squared.
+         * @param restitution Bounciness coefficient clamped between 0 and 1.
+         * @param friction Surface friction coefficient clamped between 0 and 1.
+         * @param lockRotation If true, prevents forces from rotating the body.
+         * @param linearDamping Damping applied to reduce linear velocity over time.
+         * @param angularDamping Damping applied to reduce angular velocity over time.
          */
         RigidBody2D(
             const Vector2& centerOffset,
@@ -124,22 +117,20 @@ namespace Nova
             m_mask.set(0);
         }
 
-
-
         /**
-         * @brief Gets the basic geometric classification type assigned to this body.
-         * @return Shape2D metadata flag.
+         * @brief Gets the geometric shape type assigned to this body.
+         * @return Shape2D classification flag.
          */
         Shape2D GetShape() const { return m_shape; }
 
         /**
-         * @brief Gets the stored radius.
-         * @return Radius size in pixels.
+         * @brief Gets the stored circle radius.
+         * @return Radius in pixels, or 0.0f if the shape is not a circle.
          */
         float GetRadius() const { return m_shape == Shape2D::CIRCLE ? m_circle.radius : 0.0f; }
 
         /**
-         * @brief Updates the radius dynamically.
+         * @brief Updates the circle radius dynamically.
          * @param radius New radius in pixels.
          * @param currentScale Optional uniform scale multiplier.
          */
@@ -161,33 +152,33 @@ namespace Nova
         }
 
         /**
-         * @brief Gets half width span.
-         * @return Stored half width in pixels.
+         * @brief Gets the stored box half-width.
+         * @return Half-width in pixels, or 0.0f if the shape is not a box.
          */
         float GetHalfWidth()  const { return m_shape == Shape2D::BOX ? m_box.halfW : 0.0f; }
 
         /**
-         * @brief Gets full width span.
-         * @return Width of the body in pixels.
+         * @brief Gets the full box width.
+         * @return Full width in pixels, or 0.0f if the shape is not a box.
          */
         float GetFullWidth()  const { return m_shape == Shape2D::BOX ? m_box.halfW * 2.0f : 0.0f; }
 
         /**
-         * @brief Gets half height span.
-         * @return Stored half height in pixels.
+         * @brief Gets the stored box half-height.
+         * @return Half-height in pixels, or 0.0f if the shape is not a box.
          */
         float GetHalfHeight() const { return m_shape == Shape2D::BOX ? m_box.halfH : 0.0f; }
 
         /**
-         * @brief Gets full height span.
-         * @return Height of the body in pixels.
+         * @brief Gets the full box height.
+         * @return Full height in pixels, or 0.0f if the shape is not a box.
          */
         float GetFullHeight() const { return m_shape == Shape2D::BOX ? m_box.halfH * 2.0f : 0.0f; }
 
         /**
          * @brief Updates the rectangle dimensions dynamically.
-         * @param w New width in pixels.
-         * @param h New height in pixels.
+         * @param w New total width in pixels.
+         * @param h New total height in pixels.
          * @param currentScale Optional per-axis scale multiplier.
          */
         void SetDimensions(float w, float h, const Vector2& currentScale = Vector2::ONE)
@@ -202,7 +193,7 @@ namespace Nova
                 float scaledHalfW = (m_box.halfW * currentScale.x) / PHYSICS_PPM;
                 float scaledHalfH = (m_box.halfH * currentScale.y) / PHYSICS_PPM;
                 b2Polygon polygon = b2MakeBox(scaledHalfW, scaledHalfH);
- 
+
                 b2Shape_SetPolygon(fixture, &polygon);
                 synchronizeMassData();
             }
@@ -210,12 +201,13 @@ namespace Nova
 
         /**
          * @brief Gets the body's simulation type.
+         * @return Current RigidBodyType2D mode.
          */
         RigidBodyType2D GetBodyType() const { return m_bodyType; }
 
         /**
-         * @brief Changes the body's simulation type (also updates a live Box2D body).
-         * @param type Static, Dynamic or Kinematic.
+         * @brief Changes the body's simulation type and updates the live Box2D body if present.
+         * @param type New simulation mode (Static, Dynamic, or Kinematic).
          */
         void SetBodyType(RigidBodyType2D type)
         {
@@ -227,72 +219,85 @@ namespace Nova
             }
         }
 
-        /** @brief Convenience query, true when the body type is Static. */
+        /**
+         * @brief Checks whether the body type is Static.
+         * @return True if Static, false otherwise.
+         */
         bool IsStatic()    const { return m_bodyType == RigidBodyType2D::Static; }
 
-        /** @brief Convenience query, true when the body type is Dynamic. */
+        /**
+         * @brief Checks whether the body type is Dynamic.
+         * @return True if Dynamic, false otherwise.
+         */
         bool IsDynamic()   const { return m_bodyType == RigidBodyType2D::Dynamic; }
 
-        /** @brief Convenience query, true when the body type is Kinematic. */
+        /**
+         * @brief Checks whether the body type is Kinematic.
+         * @return True if Kinematic, false otherwise.
+         */
         bool IsKinematic() const { return m_bodyType == RigidBodyType2D::Kinematic; }
 
         /**
          * @brief Gets the complete collision layer bitset.
+         * @return Raw 8-bit collision layer bitmask.
          */
         uint8_t GetCollisionLayerRaw() const { return static_cast<uint8_t>(m_layer.to_ulong()); }
 
         /**
          * @brief Gets the complete collision mask bitset.
+         * @return Raw 8-bit collision filter bitmask.
          */
         uint8_t GetCollisionMaskRaw()  const { return static_cast<uint8_t>(m_mask.to_ulong()); }
 
         /**
          * @brief Overwrites the entire collision layer bitset.
-         * @param rawLayer Byte configuration setting layer flags.
+         * @param rawLayer Byte value representing the new layer flags.
          */
         void SetCollisionLayerRaw(uint8_t rawLayer) { m_layer = std::bitset<8>(rawLayer); synchronizeFilterData(); }
 
         /**
          * @brief Overwrites the entire collision mask bitset.
-         * @param rawMask Byte configuration setting mask flags.
+         * @param rawMask Byte value representing the new mask flags.
          */
         void SetCollisionMaskRaw(uint8_t rawMask) { m_mask = std::bitset<8>(rawMask);  synchronizeFilterData(); }
 
         /**
-         * @brief Assigns a single bit state flag into collision layer.
-         * @param index Targeted specific bit index coordinate (0 to 7).
-         * @param value True turns the tracking bit active, false sets the flag clear.
+         * @brief Sets or clears a single bit in the collision layer.
+         * @param index Bit index to modify (0 to 7).
+         * @param value True to enable the layer bit, false to clear it.
          */
         void SetCollisionLayer(uint8_t index, bool value) { if (index < 8) { m_layer.set(index, value); synchronizeFilterData(); } }
 
         /**
-         * @brief Assigns a single bit state flag into collision mask.
-         * @param index Targeted specific bit index coordinate (0 to 7).
-         * @param value True turns the tracking bit active, false sets the flag clear.
+         * @brief Sets or clears a single bit in the collision mask.
+         * @param index Bit index to modify (0 to 7).
+         * @param value True to enable the mask bit, false to clear it.
          */
         void SetCollisionMask(uint8_t index, bool value) { if (index < 8) { m_mask.set(index, value);  synchronizeFilterData(); } }
 
         /**
-         * @brief Reads a designated bit state value from the collision layer.
-         * @param index Targeted specific bit index channel checking (0 to 7).
+         * @brief Reads the state of a specific bit from the collision layer.
+         * @param index Bit index to query (0 to 7).
+         * @return True if the bit is set and within bounds, false otherwise.
          */
         bool GetCollisionLayer(uint8_t index) const { return index < 8 && m_layer.test(index); }
 
         /**
-         * @brief Reads a designated bit state value from the collision mask.
-         * @param index Targeted specific bit index channel checking (0 to 7).
+         * @brief Reads the state of a specific bit from the collision mask.
+         * @param index Bit index to query (0 to 7).
+         * @return True if the bit is set and within bounds, false otherwise.
          */
         bool GetCollisionMask(uint8_t index) const { return index < 8 && m_mask.test(index); }
 
         /**
-         * @brief Returns whether this body bypasses collision resolution or not.
+         * @brief Checks whether this body acts as a trigger sensor without collision resolution.
+         * @return True if the body is a sensor, false otherwise.
          */
         bool IsSensor() const { return m_isSensor; }
 
         /**
-         * @brief Toggles whether the body should resolve collisions or act as a sensor.
-         * @param isSensor True makes it a sensor, false enables collision resolution.
-         * @note The change takes effect when the body is recreated (typically on next system update).
+         * @brief Toggles whether the body resolves physical collisions or acts as a sensor.
+         * @param isSensor True to make it a sensor, false to enable physical collision resolution.
          */
         void SetSensor(bool isSensor)
         {
@@ -300,39 +305,34 @@ namespace Nova
         }
 
         /**
-         * @brief Returns whether the world gravity pulls on this body.
+         * @brief Checks whether world gravity affects this body.
+         * @return True if gravity is applied, false otherwise.
          */
         bool ApplyGravity() const { return m_applyGravity; }
 
         /**
-         * @brief Toggles whether the world gravity pulls on this body.
-         * @param apply True lets gravity act on the body, false makes it ignore gravity.
-         * @note Only affects gravity. Collisions, forces and velocity still move the body.
+         * @brief Toggles whether world gravity affects this body.
+         * @param apply True to enable gravity on the body, false to ignore gravity.
          */
         void SetApplyGravity(bool apply)
         {
             m_applyGravity = apply;
             if (B2_IS_NON_NULL(body))
             {
-              /**
-               * @brief Executes the b2Body_SetGravityScale operation.
-               * @param body Parameter value.
-               * @param f Parameter value.
-               * @return Result value.
-               */
                 b2Body_SetGravityScale(body, m_applyGravity ? 1.0f : 0.0f);
                 if (m_applyGravity) b2Body_SetAwake(body, true);
             }
         }
 
         /**
-         * @brief Returns whether the body has locked rotation or not.
+         * @brief Checks whether rotation is locked for this body.
+         * @return True if rotation is fixed, false otherwise.
          */
         bool LockRotation() const { return m_lockRotation; }
 
         /**
-         * @brief Toggles whether this body is allowed to rotate or not.
-         * @param lock True locks the body rotation, false enables it.
+         * @brief Toggles whether this body is prevented from rotating.
+         * @param lock True to lock rotation, false to allow rotation.
          */
         void SetLockRotation(bool lock)
         {
@@ -341,13 +341,14 @@ namespace Nova
         }
 
         /**
-         * @brief Gets the body's mass per unit volume.
+         * @brief Gets the body's mass per unit area.
+         * @return Density value in kilograms per meter squared.
          */
         float GetDensity() const { return m_density; }
 
         /**
-         * @brief Adjusts the body's density component.
-         * @param density Positive scalar density value.
+         * @brief Sets the body's density and updates mass data.
+         * @param density Non-negative density value.
          */
         void SetDensity(float density)
         {
@@ -358,12 +359,13 @@ namespace Nova
 
         /**
          * @brief Gets the body's bounciness coefficient.
+         * @return Restitution value between 0.0f and 1.0f.
          */
         float GetRestitution() const { return m_restitution; }
 
         /**
-         * @brief Adjusts the body's bounciness coefficient.
-         * @param restitution Coefficient clamped between 0.0f and 1.0f.
+         * @brief Sets the body's bounciness coefficient.
+         * @param restitution Restitution coefficient clamped between 0.0f and 1.0f.
          */
         void SetRestitution(float restitution)
         {
@@ -373,12 +375,13 @@ namespace Nova
 
         /**
          * @brief Gets the surface friction coefficient.
+         * @return Friction value between 0.0f and 1.0f.
          */
         float GetFriction() const { return m_friction; }
 
         /**
-         * @brief Adjusts the surface friction coefficient.
-         * @param friction Coefficient clamped between 0.0f and 1.0f.
+         * @brief Sets the surface friction coefficient.
+         * @param friction Friction coefficient clamped between 0.0f and 1.0f.
          */
         void SetFriction(float friction)
         {
@@ -388,13 +391,13 @@ namespace Nova
 
         /**
          * @brief Gets the linear damping coefficient.
-         * @return Damping value that reduces linear velocity over time.
+         * @return Linear damping value.
          */
         float GetLinearDamping() const { return m_linearDamping; }
 
         /**
-         * @brief Adjusts the linear damping coefficient.
-         * @param damping Non-negative damping value, reduces linear velocity over time.
+         * @brief Sets the linear damping coefficient.
+         * @param damping Non-negative damping value that reduces linear velocity over time.
          */
         void SetLinearDamping(float damping)
         {
@@ -404,13 +407,13 @@ namespace Nova
 
         /**
          * @brief Gets the angular damping coefficient.
-         * @return Damping value that reduces angular velocity over time.
+         * @return Angular damping value.
          */
         float GetAngularDamping() const { return m_angularDamping; }
 
         /**
-         * @brief Adjusts the angular damping coefficient.
-         * @param damping Non-negative damping value, reduces angular velocity over time.
+         * @brief Sets the angular damping coefficient.
+         * @param damping Non-negative damping value that reduces angular velocity over time.
          */
         void SetAngularDamping(float damping)
         {
@@ -420,7 +423,7 @@ namespace Nova
 
         /**
          * @brief Requests a kinematic move for the next physics step (Kinematic bodies only).
-         * @param velocity Desired velocity in pixels per second
+         * @param velocity Desired velocity in pixels per second.
          */
         void MoveAndSlide(const Vector2& velocity)
         {
@@ -429,30 +432,44 @@ namespace Nova
         }
 
         /**
-         * @brief Velocity of the last MoveAndSlide after collision clipping.
+         * @brief Gets the resulting velocity from the last MoveAndSlide after collision clipping.
+         * @return Clipped slide velocity in pixels per second.
          */
         Vector2 GetSlideVelocity() const { return slideVelocity; }
 
-        /** @brief Returns if body is in contact with floor. */
+        /**
+         * @brief Checks whether the body is in contact with a floor surface.
+         * @return True if the collision normal points upward (normal.y < -0.5f), false otherwise.
+         */
         bool IsOnFloor()     const { return normal.y < -0.5f; }
 
-        /** @brief Returns if body is in contact with ceiling. */
+        /**
+         * @brief Checks whether the body is in contact with a ceiling surface.
+         * @return True if the collision normal points downward (normal.y > 0.5f), false otherwise.
+         */
         bool IsOnCeiling()   const { return normal.y > 0.5f; }
 
-        /** @brief Returns if body is in contact with wall on the left. */
+        /**
+         * @brief Checks whether the body is in contact with a wall on its left.
+         * @return True if the collision normal points right (normal.x > 0.5f), false otherwise.
+         */
         bool IsOnLeftWall()  const { return normal.x > 0.5f; }
 
-        /** @brief Returns if body is in contact with wall on the right. */
+        /**
+         * @brief Checks whether the body is in contact with a wall on its right.
+         * @return True if the collision normal points left (normal.x < -0.5f), false otherwise.
+         */
         bool IsOnRightWall() const { return normal.x < -0.5f; }
 
         /**
-         * @brief Returns whether this body is in a valid state or not.
+         * @brief Checks whether the underlying Box2D body handle is valid.
+         * @return True if the Box2D body ID is non-null, false otherwise.
          */
         bool IsValid() const { return B2_IS_NON_NULL(body); }
 
         /**
-         * @brief Applies a constant linear continuous force.
-         * @param f Force vector in pixel dimensions.
+         * @brief Applies a continuous linear force to the center of mass.
+         * @param f Force vector in pixel units.
          */
         void ApplyForce(const Vector2& f) const
         {
@@ -461,8 +478,8 @@ namespace Nova
         }
 
         /**
-         * @brief Applies a constant angular continuous torque.
-         * @param torque Torque value in pixel dimensions.
+         * @brief Applies a continuous angular torque to the body.
+         * @param torque Torque scalar value.
          */
         void ApplyTorque(float torque) const
         {
@@ -471,8 +488,8 @@ namespace Nova
         }
 
         /**
-         * @brief Applies an instantaneous sudden impulse.
-         * @param impulse Impact vector in pixel dimensions.
+         * @brief Applies an instantaneous linear impulse to the center of mass.
+         * @param impulse Impulse vector in pixel units.
          */
         void ApplyImpulse(const Vector2& impulse) const
         {
@@ -482,7 +499,7 @@ namespace Nova
 
         /**
          * @brief Gets the body's current linear velocity.
-         * @return Linear velocity in pixels per second.
+         * @return Linear velocity in pixels per second, or Vector2::ZERO if invalid.
          */
         Vector2 GetLinearVelocity() const
         {
@@ -492,8 +509,8 @@ namespace Nova
         }
 
         /**
-         * @brief Sets the body's current linear velocity.
-         * @param v Target velocity in pixels per second.
+         * @brief Sets the body's linear velocity.
+         * @param v Target linear velocity in pixels per second.
          */
         void SetLinearVelocity(const Vector2& v) const
         {
@@ -503,7 +520,7 @@ namespace Nova
 
         /**
          * @brief Gets the body's current angular velocity.
-         * @return Angular velocity in radians per second.
+         * @return Angular velocity in radians per second, or 0.0f if invalid.
          */
         float GetAngularVelocity() const
         {
@@ -511,8 +528,8 @@ namespace Nova
         }
 
         /**
-         * @brief Sets the body's current angular velocity.
-         * @param radPerSec Target velocity in radians per second.
+         * @brief Sets the body's angular velocity.
+         * @param radPerSec Target angular velocity in radians per second.
          */
         void SetAngularVelocity(float radPerSec) const
         {

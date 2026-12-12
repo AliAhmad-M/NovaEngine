@@ -188,6 +188,10 @@
     <ClInclude Include="include\Editor\Theme.h" />
   </ItemGroup>
   <ItemGroup>
+    <Image Include="assets\icons\atom.png" />
+    <Image Include="assets\icons\file.png" />
+    <Image Include="assets\icons\folder.png" />
+    <Image Include="assets\icons\grid.png" />
     <Image Include="assets\icons\icon_audio.png" />
     <Image Include="assets\icons\icon_camera.png" />
     <Image Include="assets\icons\icon_entity.png" />
@@ -198,6 +202,9 @@
     <Image Include="assets\icons\icon_scene.png" />
     <Image Include="assets\icons\icon_script.png" />
     <Image Include="assets\icons\icon_texture.png" />
+    <Image Include="assets\icons\image.png" />
+    <Image Include="assets\icons\move.png" />
+    <Image Include="assets\icons\script.png" />
   </ItemGroup>
   <ItemGroup>
     <None Include="imgui.ini" />

@@ -25,16 +25,19 @@ namespace Nova
          * @param dt Time elapsed since the last update in seconds.
          */
         void Update(float dt = 0.0f) override;
+
         /**
          * @brief Handles an entity added to the system.
          * @param e Target entity identifier.
          */
         void OnEntityAdded(EntityID e) override;
+        
         /**
          * @brief Handles an entity removed from the system.
          * @param e Target entity identifier.
          */
         void OnEntityRemoved(EntityID e) override;
+        
         /**
          * @brief Handles removal of all entities from the system.
          */
@@ -61,7 +64,9 @@ namespace Nova
          * @param entity Target entity identifier.
          * @param depth Parameter value.
          */
+        
         void Resolve(EntityID entity, unsigned int depth);
+        
         /**
          * @brief Executes the WarnOnce operation.
          * @param entity Target entity identifier.

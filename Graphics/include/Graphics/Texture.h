@@ -28,14 +28,17 @@ namespace Nova
          * @return True on success, otherwise false.
          */
         bool CreateRenderTexture(int width, int height);
+
         /**
          * @brief Executes the BindFBO operation.
          */
         void BindFBO();
+
         /**
          * @brief Executes the UnbindFBO operation.
          */
         void UnbindFBO();
+
         /**
          * @brief Executes the ClearFBO operation.
          */

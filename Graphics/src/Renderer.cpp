@@ -300,6 +300,7 @@ void Renderer::Init()
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     m_currentTexture = m_whiteTexture;
+    m_projLoc = glGetUniformLocation(m_shader, "uProj");
     glUseProgram(m_shader);
     glUniform1i(glGetUniformLocation(m_shader, "uTex"), 0);
     glUseProgram(0);
@@ -310,17 +311,11 @@ void Renderer::Begin(const Matrix4x4& projection)
     if (m_shader == 0)
         return;
 
-    // A new frame starts with an empty CPU-side batch
     m_instanceBatch.clear();
 
     glUseProgram(m_shader);
-    const GLint projectionLocation = glGetUniformLocation(m_shader, "uProj");
-    if (projectionLocation >= 0)
-        glUniformMatrix4fv(projectionLocation, 1, GL_FALSE, &projection.m11);
-
-    const GLint textureLocation = glGetUniformLocation(m_shader, "uTex");
-    if (textureLocation >= 0)
-        glUniform1i(textureLocation, 0);
+    if (m_projLoc >= 0)
+        glUniformMatrix4fv(m_projLoc, 1, GL_FALSE, &projection.m11);
 }
 
 void Renderer::SubmitBatch(GLuint texture, const SpriteInstance* instances, size_t count)

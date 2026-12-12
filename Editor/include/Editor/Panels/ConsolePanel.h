@@ -15,10 +15,12 @@ namespace Nova::Editor
          * @param ctx Editor context shared across panels.
          */
         explicit ConsolePanel(EditorContext* ctx);
+        
         /**
          * @brief Draws the console panel.
          */
         void Draw();
+
         /**
          * @brief Sets ImGui window flags used when drawing the panel.
          * @param flags ImGui window flags.

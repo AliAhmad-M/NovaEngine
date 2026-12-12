@@ -8,8 +8,9 @@
 #include <Graphics/Systems.h>
 #include <Physics/Systems.h>
 #include <World/Systems.h>
-#include <Runtime/ContentLoader.h>
 #include <Runtime/Scene/SceneManager.h>
+#include <Runtime/ContentLoader.h>
+#include <Runtime/FrameProfiler.h>
 #include <Runtime/Systems.h>
 
 namespace Nova 
@@ -74,8 +75,9 @@ namespace Nova
 		Window        m_window;
 		InputMap      m_inputMap;
 		Renderer      m_renderer;
-		ContentLoader m_contentLoader;
 		SceneManager  m_sceneManager;
+		ContentLoader m_contentLoader;
+		FrameProfiler m_frameProfiler;
 
 		std::shared_ptr<ScriptSystem>		m_scriptSystemRef{};
 		std::shared_ptr<SpriteSystem2D>		m_spriteSystem2dRef{};

@@ -16,6 +16,8 @@ using namespace Nova;
 
 void Engine::renderApplication()
 {
+    m_frameProfiler.BeginGpu();
+
     int fbW = m_window.GetWidth();
     int fbH = m_window.GetHeight();
     m_window.GetFramebufferSize(&fbW, &fbH);
@@ -54,6 +56,7 @@ void Engine::renderApplication()
     m_spriteSystem2dRef->Update();
     m_scriptSystemRef->Update(m_deltaTime);
     m_renderer.Flush();
+    m_frameProfiler.EndGpu();
 }
 
 bool Engine::Init()
@@ -62,9 +65,10 @@ bool Engine::Init()
     Services::Register(&m_ecs);
     Services::Register(&m_window);
     Services::Register(&m_renderer);
-    Services::Register(&m_contentLoader);
     Services::Register(&m_inputMap);
     Services::Register(&m_sceneManager);
+    Services::Register(&m_contentLoader);
+	Services::Register(&m_frameProfiler);
 
     if (!m_window.Init(1280, 720, "Nova Engine"))
         return false;
@@ -72,6 +76,7 @@ bool Engine::Init()
     glfwSwapInterval(0);
 
     m_renderer.Init();
+    m_frameProfiler.Init();
 
     m_ecs.Init();
     registerComponents();
@@ -103,14 +108,13 @@ void Engine::ConfigureWindow(int width, int height, int windowMode, bool resizab
 
 void Engine::Update()
 {
-    constexpr float kMaxFrameTime = 0.05f;
-
     double lastTime = glfwGetTime();
 
     while (m_running)
     {
+        m_frameProfiler.BeginFrame();
         double currentTime = glfwGetTime();
-        m_deltaTime = std::min((float)(currentTime - lastTime), kMaxFrameTime);
+        m_deltaTime = (float)(currentTime - lastTime);
         lastTime = currentTime;
 
         m_window.PollEvents();
@@ -124,7 +128,7 @@ void Engine::Update()
         m_cameraSystem2dRef->Update(m_deltaTime);
 
         renderApplication();
-
+        m_frameProfiler.MarkSubmitDone();
         m_window.SwapBuffers();
     }
 }
@@ -157,6 +161,7 @@ void Engine::Close()
 
     m_ecs.DeleteAllEntities();
     m_contentLoader.Cleanup();
+    m_frameProfiler.Shutdown();
     m_window.Exit();
     Services::Shutdown();
 }

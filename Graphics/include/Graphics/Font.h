@@ -4,11 +4,9 @@
 #include <string>
 #include <Core/Utilities/Vector2.h>
 
-namespace Nova 
+namespace Nova
 {
-    /**
-     * @brief Layout sizing and positioning metadata for a single font character glyph
-     */
+    /** @brief Layout sizing and positioning metadata for a single font character glyph. */
     struct GlyphInfo {
         Vector2 uvMin;    // Top-left texture coordinate on the font atlas sheet
         Vector2 uvMax;    // Bottom-right texture coordinate on the font atlas sheet
@@ -17,22 +15,21 @@ namespace Nova
         float advance;    // Horizontal step distance required to move to the next character
     };
 
-    /**
-     * @brief Resource container holding the GPU texture atlas and character spacing metrics
-     */
-    class Font {
+    /** @brief Resource container holding the GPU texture atlas and character spacing metrics. */
+    class Font 
+    {
     public:
-        /**
-         * @brief Instantiates a blank font asset context configuration
-         */
+        /** @brief Instantiates a blank font asset context configuration. */
         Font() = default;
 
+        /** @brief Transfers ownership of the GPU texture atlas and glyph metrics from another Font instance. */
         Font(Font&& other) noexcept
             : m_atlasTexture(other.m_atlasTexture), m_glyphs(std::move(other.m_glyphs))
         {
             other.m_atlasTexture = 0;
         }
 
+        /** @brief Swaps GPU texture atlas ownership and glyph metrics with another Font instance. */
         Font& operator=(Font&& other) noexcept
         {
             if (this != &other)
@@ -43,41 +40,23 @@ namespace Nova
             return *this;
         }
 
+        /** @brief Releases the OpenGL texture atlas upon destruction. */
         ~Font()
         {
             if (m_atlasTexture != 0)
-              /**
-               * @brief Executes the glDeleteTextures operation.
-               * @param m_atlasTexture Parameter value.
-               * @return Result value.
-               */
                 glDeleteTextures(1, &m_atlasTexture);
         }
 
-        /**
-         * @brief Parses a TrueType/OpenType font file from disk and builds a packed OpenGL texture atlas.
-         * @param path System route leading to the font file (.ttf or .otf).
-         * @param fontSize Target vertical pixel size for rasterization.
-         * @return true if the font successfully loaded and cached, false otherwise.
-         */
+        /** @brief Parses a TrueType/OpenType font file from disk and builds a packed OpenGL texture atlas. */
         bool LoadFromFile(const std::string& path, float fontSize);
 
-        /**
-         * @brief Retrieves the raw OpenGL texture handle identifier.
-         * @return Hardware texture ID bound to the atlas sheet.
-         */
+        /** @brief Retrieves the raw OpenGL texture handle identifier. */
         GLuint GetTextureHandle() const { return m_atlasTexture; }
 
-        /**
-         * @brief Queries metrics for a given ASCII symbol.
-         * @param c Target character to look up.
-         * @return Pointer to glyph metrics record, or nullptr if the character layout is missing.
-         */
+        /** @brief Queries metrics for a given ASCII symbol. */
         const GlyphInfo* GetGlyph(char c) const;
 
-        /**
-         * @brief Frees allocated GPU resources and clears glyph metrics.
-         */
+        /** @brief Frees allocated GPU resources and clears glyph metrics. */
         void Destroy();
 
     private:
