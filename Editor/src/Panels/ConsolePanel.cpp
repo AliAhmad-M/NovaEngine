@@ -1,5 +1,7 @@
 #include <Editor/Panels/ConsolePanel.h>
 #include <Core/Debug.h>
+#include <Editor/Theme.h>
+#include <Editor/EditorIcons.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
@@ -12,6 +14,26 @@ using namespace Nova::Editor;
 
 ConsolePanel::ConsolePanel(EditorContext* ctx) : m_ctx(ctx) {}
 
+// Icon toggle used for the toolbar options and level filters
+static void ToggleButton(const char* label, bool& value, ImVec4 onColor, const char* tooltip)
+{
+    if (value)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, Nova::Editor::Theme::Rgb(255, 255, 255, 0.08f));
+        ImGui::PushStyleColor(ImGuiCol_Text, onColor);
+    }
+    else
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, Nova::Editor::Theme::TextDim());
+    }
+    if (ImGui::Button(label))
+        value = !value;
+    ImGui::PopStyleColor(2);
+    if (tooltip && ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tooltip);
+}
+
 static bool ContainsNoCase(const std::string& hay, const char* needle)
 {
     auto it = std::search(hay.begin(), hay.end(), needle, needle + strlen(needle),
@@ -21,7 +43,7 @@ static bool ContainsNoCase(const std::string& hay, const char* needle)
 
 void ConsolePanel::Draw()
 {
-    ImGui::Begin("Console", nullptr, ImGuiWindowFlags_NoMove);
+    ImGui::Begin(NOVA_WIN_CONSOLE, nullptr, ImGuiWindowFlags_NoMove);
 
     const auto& entries = Debug::GetEntries();
 
@@ -39,29 +61,34 @@ void ConsolePanel::Draw()
     }
 
     // Toolbar
-    if (ImGui::Button("Clear")) { Debug::Clear(); m_selected = -1; }
-    ImGui::SameLine();
-    ImGui::Checkbox("Collapse", &m_collapse);
-    ImGui::SameLine();
-    ImGui::Checkbox("Auto-scroll", &m_autoScroll);
+    namespace Theme = Nova::Editor::Theme;
 
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(150.0f);
-    ImGui::InputTextWithHint("##filter", "Filter...", m_filter, sizeof(m_filter));
+    if (ImGui::Button(ICON_FA_TRASH_CAN "  Clear")) { Debug::Clear(); m_selected = -1; }
+    ImGui::SameLine(0.0f, 4.0f);
+    ToggleButton(ICON_FA_LAYER_GROUP "  Collapse", m_collapse, Theme::Text(), "Group identical messages");
+    ImGui::SameLine(0.0f, 2.0f);
+    ToggleButton(ICON_FA_ANGLES_DOWN "  Auto-scroll", m_autoScroll, Theme::Text(), "Follow new messages");
 
-    char label[32];
-    ImGui::SameLine();
-    std::snprintf(label, sizeof(label), "Log %d##log", nLog);
-    ImGui::Checkbox(label, &m_showLog);
-    ImGui::SameLine();
-    std::snprintf(label, sizeof(label), "Info %d##info", nInfo);
-    ImGui::Checkbox(label, &m_showInfo);
-    ImGui::SameLine();
-    std::snprintf(label, sizeof(label), "Warn %d##warn", nWarn);
-    ImGui::Checkbox(label, &m_showWarn);
-    ImGui::SameLine();
-    std::snprintf(label, sizeof(label), "Error %d##error", nError);
-    ImGui::Checkbox(label, &m_showError);
+    // Level filters with counts
+    char label[64];
+    ImGui::SameLine(0.0f, 16.0f);
+    std::snprintf(label, sizeof(label), ICON_FA_MESSAGE " %d##log", nLog);
+    ToggleButton(label, m_showLog, Theme::Text(), "Show log messages");
+    ImGui::SameLine(0.0f, 2.0f);
+    std::snprintf(label, sizeof(label), ICON_FA_CIRCLE_INFO " %d##info", nInfo);
+    ToggleButton(label, m_showInfo, Theme::InfoColor(), "Show info messages");
+    ImGui::SameLine(0.0f, 2.0f);
+    std::snprintf(label, sizeof(label), ICON_FA_TRIANGLE_EXCLAMATION " %d##warn", nWarn);
+    ToggleButton(label, m_showWarn, Theme::WarnColor(), "Show warnings");
+    ImGui::SameLine(0.0f, 2.0f);
+    std::snprintf(label, sizeof(label), ICON_FA_CIRCLE_XMARK " %d##error", nError);
+    ToggleButton(label, m_showError, Theme::ErrorColor(), "Show errors");
+
+    // Search box on the right
+    const float filterW = 220.0f;
+    ImGui::SameLine(std::max(ImGui::GetWindowContentRegionMax().x - filterW, ImGui::GetCursorPosX() + 16.0f));
+    ImGui::SetNextItemWidth(filterW);
+    ImGui::InputTextWithHint("##filter", ICON_FA_MAGNIFYING_GLASS "  Filter...", m_filter, sizeof(m_filter));
 
     ImGui::Separator();
 
@@ -103,14 +130,16 @@ void ConsolePanel::Draw()
             dupCount = counts[key];
         }
 
+        // Icon is tinted by level; message text stays readable
+        ImVec4 iconColor;
         ImVec4 color;
-        const char* prefix;
+        const char* icon;
         switch (entry.level)
         {
-        case Nova::LogLevel::Info:  color = ImVec4(0.74f, 0.80f, 0.74f, 1.0f); prefix = "[INFO] ";  break;
-        case Nova::LogLevel::Warn:  color = ImVec4(0.86f, 0.78f, 0.58f, 1.0f); prefix = "[WARN] ";  break;
-        case Nova::LogLevel::Error: color = ImVec4(0.92f, 0.58f, 0.56f, 1.0f); prefix = "[ERROR] "; break;
-        default:                    color = ImVec4(0.84f, 0.82f, 0.78f, 1.0f); prefix = "[LOG] ";   break;
+        case Nova::LogLevel::Info:  iconColor = Nova::Editor::Theme::InfoColor();  color = Nova::Editor::Theme::Text(); icon = ICON_FA_CIRCLE_INFO;          break;
+        case Nova::LogLevel::Warn:  iconColor = Nova::Editor::Theme::WarnColor();  color = ImVec4(0.95f, 0.85f, 0.62f, 1.0f); icon = ICON_FA_TRIANGLE_EXCLAMATION; break;
+        case Nova::LogLevel::Error: iconColor = Nova::Editor::Theme::ErrorColor(); color = ImVec4(0.98f, 0.66f, 0.64f, 1.0f); icon = ICON_FA_CIRCLE_XMARK;         break;
+        default:                    iconColor = Nova::Editor::Theme::TextDim();    color = Nova::Editor::Theme::Text(); icon = ICON_FA_MESSAGE;              break;
         }
 
         // Striped background
@@ -125,12 +154,16 @@ void ConsolePanel::Draw()
         ImGui::PushStyleColor(ImGuiCol_Text, color);
         bool clicked = ImGui::Selectable("##row", m_selected == i,
             ImGuiSelectableFlags_AllowOverlap, ImVec2(0, 0));
-        ImGui::SameLine(0, 0);
-        if (m_collapse && dupCount > 1)
-            ImGui::Text("%s%s  (%d)", prefix, entry.message.c_str(), dupCount);
-        else
-            ImGui::Text("%s%s", prefix, entry.message.c_str());
+        ImGui::SameLine(0, 4.0f);
+        ImGui::TextColored(iconColor, "%s", icon);
+        ImGui::SameLine(0, 8.0f);
+        ImGui::TextUnformatted(entry.message.c_str());
         ImGui::PopStyleColor();
+        if (m_collapse && dupCount > 1)
+        {
+            ImGui::SameLine(0, 10.0f);
+            ImGui::TextDisabled("(%d)", dupCount);
+        }
 
         if (clicked) { m_selected = i; rowClicked = true; }
 

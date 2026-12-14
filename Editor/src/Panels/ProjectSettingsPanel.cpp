@@ -155,7 +155,7 @@ void ProjectSettingsPanel::DrawPhysics(bool& open)
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
     if (ImGui::Button("Save & Apply", ImVec2(120.0f, 0.0f)))
     {
         applyPhysicsToEngine();
@@ -394,7 +394,7 @@ void ProjectSettingsPanel::DrawResolution(bool& open)
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
     if (ImGui::Button("Save Settings", ImVec2(120.0f, 0.0f)))
     {
         if (!m_settings->Save())

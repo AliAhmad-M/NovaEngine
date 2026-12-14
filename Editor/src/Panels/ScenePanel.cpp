@@ -1,5 +1,6 @@
 #include <Editor/Panels/ScenePanel.h>
 #include <Editor/Theme.h>
+#include <Editor/EditorIcons.h>
 #include <Editor/Scene/SceneSerializer.h>
 #include <Editor/Project/ProjectManager.h>
 #include <Editor/Project/ProjectSettings.h>
@@ -576,7 +577,7 @@ void ScenePanel::drawBuildLog()
         m_focusBuildOutputOnce = false;
     }
 
-    if (!ImGui::Begin("Build Output"))
+    if (!ImGui::Begin(NOVA_WIN_BUILD_OUTPUT))
     {
         ImGui::End();
         return;
@@ -584,16 +585,16 @@ void ScenePanel::drawBuildLog()
 
     if (m_building)
     {
-        ImGui::TextUnformatted("Building...");
+        ImGui::TextColored(Theme::WarnColor(), ICON_FA_SPINNER "  Building...");
         ImGui::SameLine();
     }
     else
     {
-        ImGui::TextDisabled("Idle");
+        ImGui::TextDisabled(ICON_FA_CIRCLE_CHECK "  Idle");
         ImGui::SameLine();
     }
 
-    if (ImGui::SmallButton("Clear"))
+    if (ImGui::SmallButton(ICON_FA_TRASH_CAN "  Clear"))
     {
         std::lock_guard<std::mutex> lock(m_buildLogMutex);
         m_buildLog.clear();
@@ -690,7 +691,7 @@ void ScenePanel::drawSceneToolBar()
 {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
 
-    // Accent fill
+    // Icon tool button. Active tools get an accent fill
     auto toolBtn = [](const char* label, bool active, const char* tooltip)
         {
             if (active)
@@ -698,10 +699,10 @@ void ScenePanel::drawSceneToolBar()
                 ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
             }
 
-            const bool clicked = ImGui::Button(label, ImVec2(28.0f, 0.0f));
+            const bool clicked = ImGui::Button(label, ImVec2(32.0f, 0.0f));
 
             if (active)
                 ImGui::PopStyleColor(4);
@@ -712,63 +713,88 @@ void ScenePanel::drawSceneToolBar()
             return clicked;
         };
 
-    if (toolBtn("T", m_gizmoOp == ImGuizmo::TRANSLATE, "Translate (W)"))
+    // Icon toggle button, replaces checkboxes for overlay switches
+    auto toggleBtn = [](const char* label, bool& value, const char* tooltip)
+        {
+            if (value)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentSoft());
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentHover());
+            }
+            else
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
+            }
+
+            if (ImGui::Button(label, ImVec2(32.0f, 0.0f)))
+                value = !value;
+            ImGui::PopStyleColor(2);
+
+            if (tooltip && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s (%s)", tooltip, value ? "on" : "off");
+        };
+
+    auto groupSeparator = []()
+        {
+            ImGui::SameLine(0.0f, 10.0f);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float h = ImGui::GetFrameHeight();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 4.0f), ImVec2(p.x, p.y + h - 4.0f),
+                Theme::U32(Theme::Border()), 1.0f);
+            ImGui::Dummy(ImVec2(1.0f, h));
+            ImGui::SameLine(0.0f, 10.0f);
+        };
+
+    if (toolBtn(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, m_gizmoOp == ImGuizmo::TRANSLATE, "Translate (W)"))
         m_gizmoOp = ImGuizmo::TRANSLATE;
-    ImGui::SameLine();
-    if (toolBtn("R", m_gizmoOp == ImGuizmo::ROTATE, "Rotate (E)"))
+    ImGui::SameLine(0.0f, 2.0f);
+    if (toolBtn(ICON_FA_ROTATE, m_gizmoOp == ImGuizmo::ROTATE, "Rotate (E)"))
         m_gizmoOp = ImGuizmo::ROTATE;
-    ImGui::SameLine();
-    if (toolBtn("S", m_gizmoOp == ImGuizmo::SCALE, "Scale (R)"))
+    ImGui::SameLine(0.0f, 2.0f);
+    if (toolBtn(ICON_FA_UP_RIGHT_AND_DOWN_LEFT_FROM_CENTER, m_gizmoOp == ImGuizmo::SCALE, "Scale (R)"))
         m_gizmoOp = ImGuizmo::SCALE;
 
-    ImGui::SameLine();
+    ImGui::SameLine(0.0f, 6.0f);
 
     bool isLocal = (m_gizmoMode == ImGuizmo::LOCAL);
-    if (ImGui::Button(isLocal ? "Local" : "World", ImVec2(56.0f, 0.0f)))
+    if (ImGui::Button(isLocal ? ICON_FA_CUBE "  Local" : ICON_FA_GLOBE "  World", ImVec2(88.0f, 0.0f)))
         m_gizmoMode = isLocal ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Toggle Local/World space coordinate system");
 
-    ImGui::SameLine(0.0f, 20.0f);
-    ImGui::Checkbox("Grid", &m_showGrid);
+    groupSeparator();
+    toggleBtn(ICON_FA_BORDER_ALL, m_showGrid, "Show grid");
+    ImGui::SameLine(0.0f, 2.0f);
+    toggleBtn(ICON_FA_MAGNET, m_showPhysicsDebug, "Show rigid body colliders");
+    ImGui::SameLine(0.0f, 2.0f);
+    toggleBtn(ICON_FA_VIDEO, m_showCameraBounds, "Show camera viewport and bounds");
 
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::Checkbox("Physics", &m_showPhysicsDebug);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Show rigid body colliders as debug boxes/circles");
-
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::Checkbox("Camera", &m_showCameraBounds);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Show camera viewport and boundary outlines");
-
-    ImGui::SameLine(0.0f, 20.0f);
-    if (ImGui::Button("New Scene"))
+    groupSeparator();
+    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene"))
         NewScene();
 
-    ImGui::SameLine(0.0f, 20.0f);
+    // Build buttons are right-aligned
+    const char* buildLabel   = m_building ? ICON_FA_SPINNER "  Building..." : ICON_FA_PLAY "  Build & Run";
+    const char* compileLabel = m_building ? ICON_FA_SPINNER "  Compiling..." : ICON_FA_CODE "  Compile Scripts";
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float buildW   = ImGui::CalcTextSize(buildLabel).x + st.FramePadding.x * 2.0f;
+    const float compileW = ImGui::CalcTextSize(compileLabel).x + st.FramePadding.x * 2.0f;
+    const float rightX   = ImGui::GetWindowContentRegionMax().x - buildW - compileW - st.ItemSpacing.x;
+    ImGui::SameLine(std::max(rightX, ImGui::GetCursorPosX() + 20.0f));
 
-    if (m_building)
-    {
-        ImGui::BeginDisabled();
-        ImGui::Button("Building...");
-        ImGui::SameLine();
-        ImGui::Button("Compiling...");
-        ImGui::EndDisabled();
-    }
-    else
-    {
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
-        if (ImGui::Button("Build & Run"))
-            buildAndRunGame();
-        ImGui::SameLine();
-        if (ImGui::Button("Compile Scripts"))
-            BuildScriptsNow();
-        ImGui::PopStyleColor(4);
-    }
+    ImGui::BeginDisabled(m_building);
+    if (ImGui::Button(compileLabel))
+        BuildScriptsNow();
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Success());
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::SuccessHover());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::SuccessActive());
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+    if (ImGui::Button(buildLabel))
+        buildAndRunGame();
+    ImGui::PopStyleColor(4);
+    ImGui::EndDisabled();
 
     ImGui::PopStyleVar();
 
@@ -997,7 +1023,7 @@ ScenePanel::~ScenePanel()
 
 void ScenePanel::Draw()
 {
-    ImGui::Begin("Scene");
+    ImGui::Begin(NOVA_WIN_SCENE);
     drawSceneToolBar();
     ImGui::Separator();
 

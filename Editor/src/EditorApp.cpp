@@ -1,5 +1,6 @@
 ﻿#include <Editor/EditorApp.h>
 #include <Editor/Theme.h>
+#include <Editor/EditorIcons.h>
 #include <Editor/Panels/HierarchyPanel.h>
 #include <Editor/Panels/InspectorPanel.h>
 #include <Editor/Panels/AssetBrowserPanel.h>
@@ -24,6 +25,7 @@
 #include <cfloat>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <cstring>
@@ -67,14 +69,46 @@ bool EditorApp::Init()
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.ConfigDragClickToInputText = true;
-    m_savedLayoutAvailable = io.IniFilename && std::filesystem::exists(io.IniFilename);
+    m_savedLayoutAvailable = false;
+    if (io.IniFilename && std::filesystem::exists(io.IniFilename))
+    {
+        // Only trust a saved layout written with the current (icon) window IDs
+        std::ifstream ini(io.IniFilename);
+        std::string iniText((std::istreambuf_iterator<char>(ini)), std::istreambuf_iterator<char>());
+        m_savedLayoutAvailable = iniText.find("###Hierarchy]") != std::string::npos;
+    }
 
     ImFontConfig fontConfig;
     fontConfig.OversampleH = 2;
     fontConfig.OversampleV = 2;
 
+    // Font Awesome icons are merged into each text font so icons can be used inline in any label
+    static const ImWchar iconRanges[] = { ICON_MIN_FA, ICON_MAX_16_FA, 0 };
+    ImFontConfig iconConfig;
+    iconConfig.MergeMode = true;
+    iconConfig.PixelSnapH = true;
+    iconConfig.GlyphMinAdvanceX = 18.0f;
+    iconConfig.GlyphOffset = ImVec2(0.0f, 1.0f);
+    const char* iconFontPath = "assets/fonts/fa-solid-900.ttf";
+    const bool hasIconFont = std::filesystem::exists(iconFontPath);
+    if (!hasIconFont)
+        Debug::LogError("Icon font not found: %s", iconFontPath);
+
     ImFont* font = io.Fonts->AddFontFromFileTTF("assets/fonts/Inter_18pt-Regular.ttf", 19.0f, &fontConfig);
-    io.Fonts->AddFontFromFileTTF("assets/fonts/Inter_24pt-Bold.ttf", 21.0f, &fontConfig);
+    if (font && hasIconFont)
+        io.Fonts->AddFontFromFileTTF(iconFontPath, 15.0f, &iconConfig, iconRanges);
+
+    ImFont* boldFont = io.Fonts->AddFontFromFileTTF("assets/fonts/Inter_24pt-Bold.ttf", 21.0f, &fontConfig);
+    if (boldFont && hasIconFont)
+        io.Fonts->AddFontFromFileTTF(iconFontPath, 16.0f, &iconConfig, iconRanges);
+
+    // Large icon-only font (Fonts[2]) used for asset browser thumbnails
+    if (font && boldFont && hasIconFont)
+    {
+        ImFontConfig bigIconConfig;
+        bigIconConfig.PixelSnapH = true;
+        io.Fonts->AddFontFromFileTTF(iconFontPath, 64.0f, &bigIconConfig, iconRanges);
+    }
     if (!font)
     {
         Debug::LogError("Failed to load editor font, using default");
@@ -169,7 +203,7 @@ void EditorApp::Run()
                 return w && w->RootWindow && std::strcmp(w->RootWindow->Name, name) == 0;
             };
 
-        if ((focusedIn("Hierarchy") || focusedIn("Scene")) &&
+        if ((focusedIn(NOVA_WIN_HIERARCHY) || focusedIn(NOVA_WIN_SCENE)) &&
             !io.WantTextInput && !ImGui::IsAnyItemActive() && m_hierarchyPanel)
         {
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) m_hierarchyPanel->CopySelected();
@@ -224,7 +258,7 @@ void EditorApp::Run()
         if (m_focusAssetBrowserOnce)
         {
             if (m_showAssetBrowser)
-                ImGui::SetWindowFocus("Asset Browser");
+                ImGui::SetWindowFocus(NOVA_WIN_ASSETS);
             m_focusAssetBrowserOnce = false;
         }
 
@@ -384,15 +418,15 @@ void EditorApp::buildLayout()
         ImGui::DockBuilderSplitNode(dockCenter, ImGuiDir_Left, kHierarchyWidthRatio, &dockLeft, &dockCenter);
 
         // Assign panels. Bottom tab order: Asset Browser, Build Output, Console
-        ImGui::DockBuilderDockWindow("Hierarchy", dockLeft);
-        ImGui::DockBuilderDockWindow("Scene", dockCenter);
-        ImGui::DockBuilderDockWindow("Inspector", dockRight);
-        ImGui::DockBuilderDockWindow("Asset Browser", dockBottom);
-        ImGui::DockBuilderDockWindow("Build Output", dockBottom);
-        ImGui::DockBuilderDockWindow("Console", dockBottom);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_HIERARCHY, dockLeft);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_SCENE, dockCenter);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_INSPECTOR, dockRight);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_ASSETS, dockBottom);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_BUILD_OUTPUT, dockBottom);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_CONSOLE, dockBottom);
 
         if (ImGuiDockNode* bottomNode = ImGui::DockBuilderGetNode(dockBottom))
-            bottomNode->SelectedTabId = ImHashStr("Asset Browser");
+            bottomNode->SelectedTabId = ImHashStr(NOVA_WIN_ASSETS);
 
         ImGui::DockBuilderFinish(dockID);
         ImGui::GetIO().WantSaveIniSettings = true;
@@ -408,39 +442,39 @@ void EditorApp::drawMenuBar()
     // File menu
     if (ImGui::BeginMenu("File"))
     {
-        if (ImGui::MenuItem("New Project"))
+        if (ImGui::MenuItem(ICON_FA_FILE_CIRCLE_PLUS "  New Project"))
         {
             // TODO: new project
         }
 
-        if (ImGui::MenuItem("Open Project"))
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Open Project"))
         {
             // Close current project to return to launcher
             closeProject();
         }
 
-        if (ImGui::MenuItem("Close Project"))
+        if (ImGui::MenuItem(ICON_FA_FOLDER_CLOSED "  Close Project"))
             closeProject();
 
         ImGui::Separator();
 
-        if (ImGui::MenuItem("New Scene", "Ctrl+N"))
+        if (ImGui::MenuItem(ICON_FA_FILE "  New Scene", "Ctrl+N"))
             m_scenePanel->NewScene();
 
         // Guard save operations
         bool hasScene = m_scenePanel && m_scenePanel->HasOpenScenes();
 
-        if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, hasScene))
+        if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save Scene", "Ctrl+S", false, hasScene))
             saveActiveScene();
 
-        if (ImGui::MenuItem("Open Scene", "Ctrl+O"))
+        if (ImGui::MenuItem(ICON_FA_FILE_IMPORT "  Open Scene", "Ctrl+O"))
         {
             std::string path = OpenNativeFileDialog("Open Scene", "Nova Scene (*.nvsn)", "*.nvsn;*.jso", m_scenesPath);
             if (!path.empty())
                 m_scenePanel->OpenSceneTab(path);
         }
 
-        if (ImGui::MenuItem("Save Scene As", "Ctrl+Shift+S", false, hasScene))
+        if (ImGui::MenuItem(ICON_FA_FILE_EXPORT "  Save Scene As", "Ctrl+Shift+S", false, hasScene))
         {
             std::string defName = m_ctx.activeSceneRef ? m_ctx.activeSceneRef->GetName() : "NewScene";
             std::string path = SaveNativeFileDialog("Save Scene As", "Nova Scene (*.nvsn)", "*.nvsn", m_scenesPath, defName);
@@ -459,7 +493,7 @@ void EditorApp::drawMenuBar()
         }
 
         ImGui::Separator();
-        if (ImGui::MenuItem("Exit"))
+        if (ImGui::MenuItem(ICON_FA_RIGHT_FROM_BRACKET "  Exit"))
             m_running = false;
 
         ImGui::EndMenu();
@@ -468,12 +502,12 @@ void EditorApp::drawMenuBar()
     // Edit menu
     if (ImGui::BeginMenu("Edit"))
     {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, m_ctx.history.CanUndo()))
+        if (ImGui::MenuItem(ICON_FA_ROTATE_LEFT "  Undo", "Ctrl+Z", false, m_ctx.history.CanUndo()))
         {
             m_ctx.history.Undo();
             markSceneDirty();
         }
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, m_ctx.history.CanRedo()))
+        if (ImGui::MenuItem(ICON_FA_ROTATE_RIGHT "  Redo", "Ctrl+Y", false, m_ctx.history.CanRedo()))
         {
             m_ctx.history.Redo();
             markSceneDirty();
@@ -485,13 +519,13 @@ void EditorApp::drawMenuBar()
     // Project menu
     if (ImGui::BeginMenu("Project"))
     {
-        if (ImGui::MenuItem("Input"))
+        if (ImGui::MenuItem(ICON_FA_KEYBOARD "  Input"))
             m_showInputMap = true;
 
-        if (ImGui::MenuItem("Physics"))
+        if (ImGui::MenuItem(ICON_FA_MAGNET "  Physics"))
             m_showPhysicsSettings = true;
 
-        if (ImGui::MenuItem("Resolution"))
+        if (ImGui::MenuItem(ICON_FA_DISPLAY "  Resolution"))
             m_showResolutionSettings = true;
 
         ImGui::EndMenu();
@@ -500,15 +534,15 @@ void EditorApp::drawMenuBar()
     // View menu
     if (ImGui::BeginMenu("View"))
     {
-        if (ImGui::MenuItem("Hierarchy", nullptr, m_showHierarchy))
+        if (ImGui::MenuItem(ICON_FA_LIST "  Hierarchy", nullptr, m_showHierarchy))
             m_showHierarchy = !m_showHierarchy;
-        if (ImGui::MenuItem("Inspector", nullptr, m_showInspector))
+        if (ImGui::MenuItem(ICON_FA_SLIDERS "  Inspector", nullptr, m_showInspector))
             m_showInspector = !m_showInspector;
-        if (ImGui::MenuItem("Console", nullptr, m_showConsole))
+        if (ImGui::MenuItem(ICON_FA_TERMINAL "  Console", nullptr, m_showConsole))
             m_showConsole = !m_showConsole;
-        if (ImGui::MenuItem("Asset Browser", nullptr, m_showAssetBrowser))
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Asset Browser", nullptr, m_showAssetBrowser))
             m_showAssetBrowser = !m_showAssetBrowser;
-        if (ImGui::MenuItem("Reset Layout"))
+        if (ImGui::MenuItem(ICON_FA_TABLE_COLUMNS "  Reset Layout"))
         {
             m_resetLayoutRequested = true;
             m_layoutInitialized = false;
@@ -521,11 +555,11 @@ void EditorApp::drawMenuBar()
     // Help menu
     if (ImGui::BeginMenu("Help"))
     {
-        if (ImGui::MenuItem("Docs"))
+        if (ImGui::MenuItem(ICON_FA_BOOK "  Docs"))
         {
             // TODO: open docs site
         }
-        if (ImGui::MenuItem("About"))
+        if (ImGui::MenuItem(ICON_FA_CIRCLE_INFO "  About"))
             m_showAbout = true;
 
         ImGui::EndMenu();

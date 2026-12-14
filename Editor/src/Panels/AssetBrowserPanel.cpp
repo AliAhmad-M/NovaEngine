@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <Editor/Panels/AssetBrowserPanel.h>
 #include <Editor/Theme.h>
+#include <Editor/EditorIcons.h>
 #include <Editor/Panels/ScenePanel.h>
 #include <Editor/FilePicker.h>
 #include <Editor/AssetPath.h>
@@ -11,8 +12,64 @@
 #include <cstring>
 #include <cstdio>
 #include <fstream>
+#include <cfloat>
+#include <iterator>
+#include <unordered_set>
 
 using namespace Nova::Editor;
+
+namespace
+{
+    std::string lowerExt(const std::string& filename)
+    {
+        std::string ext = std::filesystem::path(filename).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+        return ext;
+    }
+
+    // Large glyph shown on an asset card
+    const char* entryGlyph(const AssetEntry& e)
+    {
+        if (e.isDirectory) return ICON_FA_FOLDER;
+        switch (e.type)
+        {
+        case AssetType::Texture: return ICON_FA_IMAGE;
+        case AssetType::Scene:   return ICON_FA_MOUNTAIN_SUN;
+        case AssetType::Font:    return ICON_FA_FONT;
+        case AssetType::Audio:   return ICON_FA_MUSIC;
+        case AssetType::Script:  return ICON_FA_FILE_CODE;
+        default: break;
+        }
+        const std::string ext = lowerExt(e.filename);
+        if (e.filename == ".gitignore" || e.filename == ".gitattributes") return ICON_FA_CODE_BRANCH;
+        if (ext == ".txt" || ext == ".md" || ext == ".cmake") return ICON_FA_FILE_LINES;
+        if (ext == ".json" || ext == ".ini" || ext == ".yaml" || ext == ".yml" || ext == ".toml") return ICON_FA_GEAR;
+        if (ext == ".zip" || ext == ".7z" || ext == ".rar") return ICON_FA_FILE_ZIPPER;
+        return ICON_FA_FILE;
+    }
+
+    // Large icon font loaded in EditorApp (falls back to the default font)
+    ImFont* bigIconFont()
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        return io.Fonts->Fonts.Size > 2 ? io.Fonts->Fonts[2] : ImGui::GetFont();
+    }
+
+    // Truncate a label with "..." so it fits in maxW
+    std::string fitLabel(const std::string& text, float maxW)
+    {
+        if (ImGui::CalcTextSize(text.c_str()).x <= maxW) return text;
+        const float ellW = ImGui::CalcTextSize("...").x;
+        size_t n = text.size();
+        while (n > 0)
+        {
+            --n;
+            while (n > 0 && (text[n] & 0xC0) == 0x80) --n;  // don't split a UTF-8 sequence
+            if (ImGui::CalcTextSize(text.c_str(), text.c_str() + n).x + ellW <= maxW) break;
+        }
+        return text.substr(0, n) + "...";
+    }
+}
 
 AssetBrowserPanel::AssetBrowserPanel(EditorContext* ctx)
     : m_ctxRef(ctx)
@@ -55,15 +112,15 @@ const char* AssetBrowserPanel::assetTypeLabel(AssetType t, bool isDir) const
 
 ImVec4 AssetBrowserPanel::assetTypeColor(AssetType t, bool isDir) const
 {
-    if (isDir) return ImVec4(0.78f, 0.74f, 0.66f, 1.0f); // Folder (muted sand)
+    if (isDir) return Theme::Rgb(234, 186, 82);                  // Folder yellow
     switch (t)
     {
-    case AssetType::Texture: return ImVec4(0.70f, 0.74f, 0.80f, 1.0f); // Cool gray
-    case AssetType::Scene:   return ImVec4(0.82f, 0.78f, 0.70f, 1.0f); // Warm off-white
-    case AssetType::Font:    return ImVec4(0.76f, 0.72f, 0.68f, 1.0f); // Stone
-    case AssetType::Audio:   return ImVec4(0.74f, 0.70f, 0.74f, 1.0f); // Muted mauve-gray
-    case AssetType::Script:  return ImVec4(0.66f, 0.78f, 0.68f, 1.0f); // Muted green
-    default:                 return ImVec4(0.62f, 0.62f, 0.62f, 1.0f); // Gray
+    case AssetType::Texture: return Theme::Rgb(168, 130, 255);   // Purple
+    case AssetType::Scene:   return Theme::Accent();             // Blue
+    case AssetType::Font:    return Theme::Rgb(210, 210, 215);   // Light gray
+    case AssetType::Audio:   return Theme::Rgb(240, 120, 160);   // Pink
+    case AssetType::Script:  return Theme::Rgb(92, 190, 122);    // Green
+    default:                 return Theme::Rgb(150, 155, 165);   // Neutral
     }
 }
 
@@ -194,7 +251,7 @@ void AssetBrowserPanel::createNewScene(const std::string& name)
 
 void AssetBrowserPanel::Draw()
 {
-    ImGui::Begin("Asset Browser");
+    ImGui::Begin(NOVA_WIN_ASSETS);
 
     drawToolbar();
     drawBreadcrumbs();
@@ -218,16 +275,25 @@ void AssetBrowserPanel::Draw()
     }
 
     // Directory file tree and grid
-    float leftWidth = 180.0f;
-    ImGui::BeginChild("##DirTree", ImVec2(leftWidth, -26.0f), true);
+    float leftWidth = 200.0f;
+    // Leave room for the status bar (separator + one text line) so the panel never scrolls
+    const float statusH = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::Sunken());
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+    ImGui::BeginChild("##DirTree", ImVec2(leftWidth, -statusH), false, ImGuiWindowFlags_AlwaysUseWindowPadding);
     drawDirectoryTree(m_rootPath);
     ImGui::EndChild();
+    ImGui::PopStyleVar();
 
     ImGui::SameLine();
 
-    ImGui::BeginChild("##ContentGrid", ImVec2(0, -26.0f), false);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 10.0f));
+    ImGui::BeginChild("##ContentGrid", ImVec2(0, -statusH), false, ImGuiWindowFlags_AlwaysUseWindowPadding);
     drawContentGrid();
     ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 
     drawStatusBar();
     drawModals();
@@ -239,43 +305,62 @@ void AssetBrowserPanel::drawToolbar()
 {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
 
-    // Up
+    // Navigation (flat icon buttons)
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     bool canGoUp = (m_currentPath != m_rootPath && m_currentPath.has_parent_path());
-    if (!canGoUp) ImGui::BeginDisabled();
-    if (ImGui::Button("Up"))
+    ImGui::BeginDisabled(!canGoUp);
+    if (ImGui::Button(ICON_FA_ARROW_UP "##up", ImVec2(32.0f, 0.0f)))
     {
         m_currentPath = m_currentPath.parent_path();
         refresh();
     }
-    if (!canGoUp) ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Go up one directory");
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Go up one folder");
 
-    ImGui::SameLine();
-    if (ImGui::Button("Refresh")) refresh();
+    ImGui::SameLine(0.0f, 2.0f);
+    if (ImGui::Button(ICON_FA_ROTATE_RIGHT "##refresh", ImVec2(32.0f, 0.0f))) refresh();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Refresh");
+    ImGui::PopStyleColor();
+
+    // Divider
+    ImGui::SameLine(0.0f, 8.0f);
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetFrameHeight();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 4.0f), ImVec2(p.x, p.y + h - 4.0f),
+            Theme::U32(Theme::Border()), 1.0f);
+        ImGui::Dummy(ImVec2(1.0f, h));
+    }
 
     // Creating things
-    ImGui::SameLine(0.0f, 20.0f);
-    if (ImGui::Button("Import"))
+    ImGui::SameLine(0.0f, 8.0f);
+    if (ImGui::Button(ICON_FA_FILE_IMPORT "  Import"))
         importAsset();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy an external file into this folder");
 
     ImGui::SameLine();
-    if (ImGui::Button("New Folder"))
+    if (ImGui::Button(ICON_FA_FOLDER_PLUS "  New Folder"))
         m_showNewFolderModal = true;
 
     ImGui::SameLine();
-    if (ImGui::Button("New Scene"))
+    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene"))
         m_showNewSceneModal = true;
 
-    // Viewing
-    ImGui::SameLine(0.0f, 20.0f);
-    ImGui::SetNextItemWidth(160.0f);
-    ImGui::InputTextWithHint("##filter", "Filter assets...", m_filter, sizeof(m_filter));
+    // Viewing controls, right-aligned
+    const float filterW = 220.0f;
+    const float sizeW = 110.0f;
+    const float sizeIconW = ImGui::CalcTextSize(ICON_FA_TABLE_CELLS_LARGE).x;
+    const float rightW = filterW + sizeIconW + sizeW + ImGui::GetStyle().ItemSpacing.x * 3.0f;
+    ImGui::SameLine(std::max(ImGui::GetWindowContentRegionMax().x - rightW, ImGui::GetCursorPosX() + 16.0f));
+    ImGui::SetNextItemWidth(filterW);
+    ImGui::InputTextWithHint("##filter", ICON_FA_MAGNIFYING_GLASS "  Search assets...", m_filter, sizeof(m_filter));
 
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::TextDisabled(ICON_FA_TABLE_CELLS_LARGE);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(90.0f);
-    ImGui::SliderFloat("##iconSize", &m_iconSize, 40.0f, 96.0f, "%.0f px");
-    if (ImGui::IsItemHovered() && !ImGui::GetDragDropPayload()) ImGui::SetTooltip("Thumbnail Size");
+    ImGui::SetNextItemWidth(sizeW);
+    ImGui::SliderFloat("##iconSize", &m_iconSize, 48.0f, 128.0f, "");
+    if (ImGui::IsItemHovered() && !ImGui::GetDragDropPayload()) ImGui::SetTooltip("Thumbnail size: %.0f px", m_iconSize);
 
     ImGui::PopStyleVar();
 }
@@ -290,23 +375,34 @@ void AssetBrowserPanel::drawBreadcrumbs()
     std::error_code ec;
     auto rel = std::filesystem::relative(m_currentPath, m_rootPath, ec);
 
+    ImGui::Spacing();
+    const bool atRoot = ec || rel == "." || rel.empty();
+
     // Root button
-    if (ImGui::SmallButton("Content"))
+    ImGui::PushStyleColor(ImGuiCol_Text, atRoot ? Theme::Text() : Theme::TextDim());
+    if (ImGui::SmallButton(ICON_FA_HOUSE "  Content"))
     {
         m_currentPath = m_rootPath;
         refresh();
     }
+    ImGui::PopStyleColor();
 
-    if (!ec && rel != "." && !rel.empty())
+    if (!atRoot)
     {
         std::filesystem::path accum = m_rootPath;
-        for (const auto& part : rel)
+        const size_t partCount = (size_t)std::distance(rel.begin(), rel.end());
+        size_t index = 0;
+        for (auto it = rel.begin(); it != rel.end(); ++it, ++index)
         {
-            accum /= part;
-            ImGui::SameLine(0, 3);
-            ImGui::TextDisabled(">");
-            ImGui::SameLine(0, 3);
-            if (ImGui::SmallButton(part.string().c_str()))
+            const bool isLast = (index + 1 == partCount);
+            accum /= *it;
+            ImGui::SameLine(0, 4);
+            ImGui::TextDisabled(ICON_FA_CHEVRON_RIGHT);
+            ImGui::SameLine(0, 4);
+            ImGui::PushStyleColor(ImGuiCol_Text, isLast ? Theme::Text() : Theme::TextDim());
+            const bool clicked = ImGui::SmallButton(it->string().c_str());
+            ImGui::PopStyleColor();
+            if (clicked)
             {
                 m_currentPath = accum;
                 refresh();
@@ -314,6 +410,7 @@ void AssetBrowserPanel::drawBreadcrumbs()
             }
         }
     }
+    ImGui::Spacing();
 
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar();
@@ -371,7 +468,7 @@ void AssetBrowserPanel::drawDirectoryTree(const std::filesystem::path& root)
     {
         ImGui::TextDisabled("%s", label.c_str());
         ImGui::Separator();
-        if (ImGui::MenuItem("+ New Folder"))
+        if (ImGui::MenuItem(ICON_FA_FOLDER_PLUS "  New Folder"))
         {
             m_currentPath = root;
             m_showNewFolderModal = true;
@@ -390,17 +487,15 @@ void AssetBrowserPanel::drawDirectoryTree(const std::filesystem::path& root)
     float cy = (rMin.y + rMax.y) * 0.5f;
     float x = rMin.x + ImGui::GetTreeNodeToLabelSpacing();
 
-    if (m_iconFolderNew && m_iconFolderNew->GetHandle())
-    {
-        dl->AddImage(
-            (ImTextureID)(intptr_t)m_iconFolderNew->GetHandle(),
-            ImVec2(x, cy - iconSize * 0.5f),
-            ImVec2(x + iconSize, cy + iconSize * 0.5f));
-        x += iconSize + iconGap;
-    }
+    const bool isRoot = (root == m_rootPath);
+    const char* folderGlyph = isRoot ? ICON_FA_BOX_ARCHIVE : (open && !subDirs.empty() ? ICON_FA_FOLDER_OPEN : ICON_FA_FOLDER);
+    const ImVec2 glyphSize = ImGui::CalcTextSize(folderGlyph);
+    dl->AddText(ImVec2(x + (iconSize - glyphSize.x) * 0.5f, cy - glyphSize.y * 0.5f),
+        Theme::U32(isRoot ? Theme::Accent() : assetTypeColor(AssetType::Unknown, true)), folderGlyph);
+    x += iconSize + iconGap;
 
     dl->AddText(ImVec2(x, cy - ImGui::GetFontSize() * 0.5f),
-        ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+        Theme::U32(isCurrentDir ? Theme::Text() : Theme::TextDim()), label.c_str());
 
     if (open)
     {
@@ -414,9 +509,13 @@ void AssetBrowserPanel::drawDirectoryTree(const std::filesystem::path& root)
 
 void AssetBrowserPanel::drawContentGrid()
 {
-    constexpr float kPad = 4.0f;
-    constexpr float kSpacing = 10.0f;
+    constexpr float kPad = 8.0f;
+    constexpr float kSpacing = 8.0f;
     const float cardW = m_iconSize + kPad * 2.0f;
+    const float lineH = ImGui::GetTextLineHeight();
+    const float cardH = m_iconSize + kPad * 2.0f + lineH + 4.0f;
+    ImFont* iconFont = bigIconFont();
+    static std::unordered_set<std::string> s_failedThumbs;
     const float panelW = ImGui::GetContentRegionAvail().x;
     int cols = std::max(1, (int)((panelW + kSpacing) / (cardW + kSpacing)));
 
@@ -435,46 +534,76 @@ void AssetBrowserPanel::drawContentGrid()
                 continue;
         }
 
-        GLuint iconTex = getEntryIcon(entry);
-        if (iconTex == 0) continue;
-
         ImGui::PushID(entry.path.c_str());
         ImGui::BeginGroup();
-        float startX = ImGui::GetCursorPosX();
-        
-        bool isSelected = (m_selectedFile == entry.path);
-        ImVec4 bgColor = isSelected ? Theme::RaisedHover() : Theme::Raised();
 
-        ImGui::PushStyleColor(ImGuiCol_Button, bgColor);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::RaisedHover());
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::Border());
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4, 4));
-        
-        bool iconClicked = ImGui::ImageButton(
-            "##icon",
-            (ImTextureID)(intptr_t)iconTex,
-            ImVec2(m_iconSize, m_iconSize),
-            ImVec2(0, 0),
-            ImVec2(1, 1),
-            ImVec4(0, 0, 0, 0),
-            ImVec4(1, 1, 1, 1)
-        );
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor(3);
+        const bool isSelected = (m_selectedFile == entry.path);
+        const ImVec4 typeColor = assetTypeColor(entry.type, entry.isDirectory);
+        const char* glyph = entryGlyph(entry);
 
-        ImVec2 cardMin = ImGui::GetItemRectMin();
-        ImVec2 cardMax = ImGui::GetItemRectMax();
+        // Real thumbnail for images (textures are cached by the content loader)
+        GLuint thumb = 0;
+        if (!entry.isDirectory && entry.type == AssetType::Texture && !s_failedThumbs.count(entry.path))
+        {
+            if (Texture* tex = m_contentLoaderRef->LoadTexture(entry.path))
+                thumb = tex->GetHandle();
+            else
+                s_failedThumbs.insert(entry.path);
+        }
 
-        // Selection is shown by an accent outline
+        const bool iconClicked = ImGui::InvisibleButton("##card", ImVec2(cardW, cardH));
+        const bool hovered = ImGui::IsItemHovered();
+        const ImVec2 cardMin = ImGui::GetItemRectMin();
+        const ImVec2 cardMax = ImGui::GetItemRectMax();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        // Card background
         if (isSelected)
-            ImGui::GetWindowDrawList()->AddRect(
-                cardMin, cardMax, Theme::U32(Theme::Accent()),
-                ImGui::GetStyle().FrameRounding, 0, 1.5f);
+        {
+            dl->AddRectFilled(cardMin, cardMax, Theme::U32(Theme::AccentSoft()), 6.0f);
+            dl->AddRect(cardMin, cardMax, Theme::U32(Theme::Accent()), 6.0f, 0, 1.5f);
+        }
+        else if (hovered)
+        {
+            dl->AddRectFilled(cardMin, cardMax, IM_COL32(255, 255, 255, 14), 6.0f);
+        }
+
+        // Thumbnail area
+        const ImVec2 thumbMin(cardMin.x + kPad, cardMin.y + kPad);
+        const ImVec2 thumbMax(thumbMin.x + m_iconSize, thumbMin.y + m_iconSize);
+        if (thumb)
+        {
+            dl->AddRectFilled(thumbMin, thumbMax, Theme::U32(Theme::Raised()), 4.0f);
+            dl->AddImageRounded((ImTextureID)(intptr_t)thumb, thumbMin, thumbMax,
+                ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 4.0f);
+        }
+        else
+        {
+            const float glyphPx = m_iconSize * 0.62f;
+            const ImVec2 gs = iconFont->CalcTextSizeA(glyphPx, FLT_MAX, 0.0f, glyph);
+            const ImVec2 gp(thumbMin.x + (m_iconSize - gs.x) * 0.5f, thumbMin.y + (m_iconSize - gs.y) * 0.5f);
+            dl->AddText(iconFont, glyphPx, ImVec2(gp.x + 1.0f, gp.y + 2.0f), IM_COL32(0, 0, 0, 90), glyph);
+            dl->AddText(iconFont, glyphPx, gp, Theme::U32(typeColor, hovered || isSelected ? 1.0f : 0.88f), glyph);
+        }
+
+        // Type stripe under the thumbnail for files
+        if (!entry.isDirectory)
+            dl->AddRectFilled(ImVec2(thumbMin.x + m_iconSize * 0.3f, thumbMax.y + 1.0f),
+                ImVec2(thumbMax.x - m_iconSize * 0.3f, thumbMax.y + 3.0f), Theme::U32(typeColor, 0.8f), 1.0f);
+
+        // Filename, centered and truncated
+        const std::string label = fitLabel(entry.filename, cardW - 6.0f);
+        const float textW = ImGui::CalcTextSize(label.c_str()).x;
+        dl->AddText(ImVec2(cardMin.x + (cardW - textW) * 0.5f, thumbMax.y + 6.0f),
+            Theme::U32(isSelected || hovered ? Theme::Text() : Theme::TextDim()), label.c_str());
 
         if (!entry.isDirectory && ImGui::BeginDragDropSource())
         {
             ImGui::SetDragDropPayload(kAssetPayload, entry.path.c_str(), entry.path.size() + 1);
-            ImGui::Image((ImTextureID)(intptr_t)iconTex, ImVec2(32, 32));
+            if (thumb)
+                ImGui::Image((ImTextureID)(intptr_t)thumb, ImVec2(32, 32));
+            else
+                ImGui::TextColored(typeColor, "%s", glyph);
             ImGui::SameLine();
             ImGui::TextUnformatted(entry.filename.c_str());
             ImGui::EndDragDropSource();
@@ -509,7 +638,7 @@ void AssetBrowserPanel::drawContentGrid()
 
             if (entry.isDirectory)
             {
-                if (ImGui::MenuItem("Open Folder"))
+                if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Open Folder"))
                 {
                     m_currentPath = std::filesystem::path(entry.path);
                     refresh();
@@ -517,14 +646,14 @@ void AssetBrowserPanel::drawContentGrid()
             }
             else
             {
-                if (entry.type == AssetType::Scene && ImGui::MenuItem("Open in Scene Editor"))
+                if (entry.type == AssetType::Scene && ImGui::MenuItem(ICON_FA_UP_RIGHT_FROM_SQUARE "  Open in Scene Editor"))
                 {
                     if (m_ctxRef && m_ctxRef->scenePanelRef)
                         m_ctxRef->scenePanelRef->OpenSceneTab(entry.path);
                 }
             }
 
-            if (ImGui::MenuItem("Show in Explorer"))
+            if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Show in Explorer"))
             {
 #ifdef _WIN32
                 std::string cmd = "explorer /select,\"" + entry.path + "\"";
@@ -532,21 +661,21 @@ void AssetBrowserPanel::drawContentGrid()
 #endif
             }
 
-            if (ImGui::MenuItem("Rename", "F2"))
+            if (ImGui::MenuItem(ICON_FA_PEN "  Rename", "F2"))
             {
                 m_itemToRename = entry.path;
                 std::strncpy(m_renameBuf, entry.filename.c_str(), sizeof(m_renameBuf) - 1);
                 m_showRenameModal = true;
             }
 
-            if (ImGui::MenuItem("Copy Full Path"))
+            if (ImGui::MenuItem(ICON_FA_COPY "  Copy Full Path"))
             {
                 ImGui::SetClipboardText(entry.path.c_str());
             }
 
             ImGui::Separator();
             ImGui::PushStyleColor(ImGuiCol_Text, Theme::Danger());
-            if (ImGui::MenuItem("Delete", "Del"))
+            if (ImGui::MenuItem(ICON_FA_TRASH_CAN "  Delete", "Del"))
             {
                 m_itemToDelete = entry.path;
                 m_showDeleteModal = true;
@@ -556,30 +685,13 @@ void AssetBrowserPanel::drawContentGrid()
             ImGui::EndPopup();
         }
 
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s\nType: %s", entry.filename.c_str(), assetTypeLabel(entry.type, entry.isDirectory));
-
-        // Filename label centered under thumbnail
-        std::string label = entry.filename;
-        if (ImGui::CalcTextSize(label.c_str()).x > cardW)
+        if (ImGui::IsItemHovered() && !ImGui::GetDragDropPayload())
         {
-            const float ellW = ImGui::CalcTextSize("...").x;
-            size_t n = label.size();
-            while (n > 0)
-            {
-                --n;
-                while (n > 0 && (label[n] & 0xC0) == 0x80) --n;  // don't split a UTF-8 sequence
-                if (ImGui::CalcTextSize(label.c_str(), label.c_str() + n).x + ellW <= cardW) break;
-            }
-            label = label.substr(0, n) + "...";
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted(entry.filename.c_str());
+            ImGui::TextColored(typeColor, "%s  %s", glyph, assetTypeLabel(entry.type, entry.isDirectory));
+            ImGui::EndTooltip();
         }
-
-        float textW = ImGui::CalcTextSize(label.c_str()).x;
-        ImGui::SetCursorPosX(startX + (cardW - textW) * 0.5f);
-        ImGui::TextUnformatted(label.c_str());
-
-        if (ImGui::IsItemHovered() && label != entry.filename)
-            ImGui::SetTooltip("%s", entry.filename.c_str());
 
         ImGui::EndGroup();
 
@@ -600,18 +712,18 @@ void AssetBrowserPanel::drawContentGrid()
     // Right click on blank background of content grid
     if (ImGui::BeginPopupContextWindow("##GridBgCtx", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
     {
-        if (ImGui::MenuItem("+ New Folder")) m_showNewFolderModal = true;
-        if (ImGui::MenuItem("+ New Scene"))  m_showNewSceneModal = true;
-        if (ImGui::MenuItem("Import Asset...")) importAsset();
+        if (ImGui::MenuItem(ICON_FA_FOLDER_PLUS "  New Folder")) m_showNewFolderModal = true;
+        if (ImGui::MenuItem(ICON_FA_FILE_CIRCLE_PLUS "  New Scene"))  m_showNewSceneModal = true;
+        if (ImGui::MenuItem(ICON_FA_FILE_IMPORT "  Import Asset...")) importAsset();
         ImGui::Separator();
-        if (ImGui::MenuItem("Show in Explorer"))
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Show in Explorer"))
         {
 #ifdef _WIN32
             std::string cmd = "explorer \"" + m_currentPath.string() + "\"";
             std::system(cmd.c_str());
 #endif
         }
-        if (ImGui::MenuItem("Refresh")) refresh();
+        if (ImGui::MenuItem(ICON_FA_ROTATE_RIGHT "  Refresh")) refresh();
         ImGui::EndPopup();
     }
 
@@ -622,12 +734,12 @@ void AssetBrowserPanel::drawStatusBar()
 {
     ImGui::Separator();
 
-    std::string status = std::to_string(m_entries.size()) + " items";
+    std::string status = std::string(ICON_FA_LAYER_GROUP "  ") + std::to_string(m_entries.size()) + (m_entries.size() == 1 ? " item" : " items");
 
     if (!m_selectedFile.empty())
     {
         std::filesystem::path p(m_selectedFile);
-        status += "  |  Selected: " + p.filename().string();
+        status += "      " ICON_FA_CIRCLE_CHECK "  " + p.filename().string();
         std::error_code ec;
         if (std::filesystem::is_regular_file(p, ec))
         {
