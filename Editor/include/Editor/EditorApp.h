@@ -156,7 +156,7 @@ namespace Nova::Editor
         GLFWwindow* m_nativeWindow = nullptr;
 
         Engine m_runtime;
-        EditorContext m_ctx;
+        Context m_ctx;
 
         ProjectManager m_projects;
         ProjectSettings m_settings;

@@ -23,7 +23,7 @@ namespace Nova::Editor
          * @brief Constructs the inspector panel.
          * @param ctx Editor context shared across panels.
          */
-        explicit InspectorPanel(EditorContext* ctx);
+        explicit InspectorPanel(Context* ctx);
 
         /**
          * @brief Draws the inspector panel.
@@ -74,7 +74,7 @@ namespace Nova::Editor
          */
         void generateBehaviorStub(const std::string& path, const std::string& className);
 
-        EditorContext* m_ctxRef;
+        Context* m_ctxRef;
         ImGuiWindowFlags m_windowFlags = 0;
 
         ECS* m_ecsRef;

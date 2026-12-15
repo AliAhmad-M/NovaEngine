@@ -15,7 +15,7 @@ namespace Nova::Editor
     /**
      * @brief Shared editor state passed between panels and editor subsystems.
      */
-    struct EditorContext
+    struct Context
     {
         /** @brief Command history used for undo/redo operations. */
         CommandHistory history;

@@ -14,7 +14,7 @@ namespace Nova::Editor
          * @brief Constructs the console panel.
          * @param ctx Editor context shared across panels.
          */
-        explicit ConsolePanel(EditorContext* ctx);
+        explicit ConsolePanel(Context* ctx);
         
         /**
          * @brief Draws the console panel.
@@ -28,7 +28,7 @@ namespace Nova::Editor
         void SetWindowFlags(ImGuiWindowFlags flags) { m_windowFlags = flags; }
 
     private:
-        EditorContext* m_ctx = nullptr;
+        Context* m_ctx = nullptr;
         ImGuiWindowFlags m_windowFlags = 0;
 
         bool m_scrollToBottom = true;

@@ -14,7 +14,7 @@
 
 using namespace Nova::Editor;
 
-AssetBrowserPanel::AssetBrowserPanel(EditorContext* ctx)
+AssetBrowserPanel::AssetBrowserPanel(Context* ctx)
     : m_ctxRef(ctx)
 {
     m_contentLoaderRef = Services::Fetch<ContentLoader>();

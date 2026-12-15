@@ -10,7 +10,7 @@
 
 using namespace Nova::Editor;
 
-ConsolePanel::ConsolePanel(EditorContext* ctx) : m_ctx(ctx) {}
+ConsolePanel::ConsolePanel(Context* ctx) : m_ctx(ctx) {}
 
 static bool ContainsNoCase(const std::string& hay, const char* needle)
 {

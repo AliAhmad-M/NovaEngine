@@ -30,7 +30,7 @@ static EntityID s_entity{};
 static Scene* s_scene = nullptr;
 static std::function<void()> s_before;
 
-InspectorPanel::InspectorPanel(EditorContext* ctx) : m_ctxRef(ctx)
+InspectorPanel::InspectorPanel(Context* ctx) : m_ctxRef(ctx)
 {
     m_ecsRef = Services::Fetch<ECS>();
     m_contentLoaderRef = Services::Fetch<ContentLoader>();

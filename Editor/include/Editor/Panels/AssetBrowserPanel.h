@@ -38,7 +38,7 @@ namespace Nova::Editor
          * @brief Constructs the asset browser panel.
          * @param ctx Editor context shared across panels.
          */
-        explicit AssetBrowserPanel(EditorContext* ctx);
+        explicit AssetBrowserPanel(Context* ctx);
 
         /**
          * @brief Draws the asset browser panel.
@@ -134,7 +134,7 @@ namespace Nova::Editor
          */
         GLuint      getEntryIcon(const AssetEntry& entry) const;
 
-        EditorContext* m_ctxRef = nullptr;
+        Context* m_ctxRef = nullptr;
         ImGuiWindowFlags         m_windowFlags = 0;
         std::filesystem::path    m_rootPath;
         std::filesystem::path    m_currentPath;

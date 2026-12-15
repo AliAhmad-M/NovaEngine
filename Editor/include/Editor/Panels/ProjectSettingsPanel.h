@@ -15,7 +15,7 @@ namespace Nova::Editor
          * @brief Constructs the project settings panel.
          * @param ctx Editor context shared across panels.
          */
-        explicit ProjectSettingsPanel(EditorContext* ctx);
+        explicit ProjectSettingsPanel(Context* ctx);
 
         /**
          * @brief Reloads settings from the current project.
@@ -38,7 +38,7 @@ namespace Nova::Editor
          */
         void applyPhysicsToEngine();
 
-        EditorContext* m_ctx = nullptr;
+        Context* m_ctx = nullptr;
         ProjectSettings* m_settings = nullptr;
     };
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <Graphics/Texture.h>
 #include <Graphics/Font.h>
+#include <nlohmann/json.hpp>
 #include <unordered_map>
 #include <string>
 

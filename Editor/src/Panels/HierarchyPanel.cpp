@@ -49,7 +49,7 @@ static void restoreHierarchy(Scene* scene, const HierarchyState& state)
             }
 }
 
-static void recordHierarchy(EditorContext* ctx, Scene* scene,
+static void recordHierarchy(Context* ctx, Scene* scene,
     HierarchyState before)
 {
     HierarchyState after = captureHierarchy(scene);
@@ -133,7 +133,7 @@ class EntityCommand : public ICommand
 {
 public:
     // ids must be in the same order as the scene list
-    EntityCommand(EditorContext* ctx, ECS* ecs, Scene* scene,
+    EntityCommand(Context* ctx, ECS* ecs, Scene* scene,
         std::vector<EntityID> ids, bool isCreate)
         : m_ctx(ctx), m_ecs(ecs), m_scene(scene),
         m_ids(std::move(ids)), m_isCreate(isCreate) {}
@@ -171,7 +171,7 @@ private:
         m_saved.clear(); // empty on the first run of a create
     }
 
-    EditorContext* m_ctx;
+    Context* m_ctx;
     ECS* m_ecs;
     Scene* m_scene;
     std::vector<EntityID> m_ids;
@@ -179,7 +179,7 @@ private:
     bool m_isCreate;
 };
 
-HierarchyPanel::HierarchyPanel(EditorContext* ctx) : m_ctxRef(ctx)
+HierarchyPanel::HierarchyPanel(Context* ctx) : m_ctxRef(ctx)
 {
     m_ecsRef = Services::Fetch<ECS>();
 }

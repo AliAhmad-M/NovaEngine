@@ -17,7 +17,7 @@ static bool            s_physPending = false;
 static WindowSettings  s_winBefore;
 static bool            s_winPending = false;
 
-ProjectSettingsPanel::ProjectSettingsPanel(EditorContext* ctx)
+ProjectSettingsPanel::ProjectSettingsPanel(Context* ctx)
     : m_ctx(ctx)
 {
 }

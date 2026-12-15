@@ -16,7 +16,7 @@ namespace Nova::Editor
          * @brief Constructs the hierarchy panel.
          * @param ctx Editor context shared across panels.
          */
-        explicit HierarchyPanel(EditorContext* ctx);
+        explicit HierarchyPanel(Context* ctx);
 
         /**
          * @brief Draws the hierarchy panel.
@@ -239,7 +239,7 @@ namespace Nova::Editor
          */
         bool applyMove(const PendingAction& m);
 
-        EditorContext* m_ctxRef = nullptr;
+        Context* m_ctxRef = nullptr;
         ImGuiWindowFlags m_windowFlags = 0;
 
         ECS* m_ecsRef = nullptr;
