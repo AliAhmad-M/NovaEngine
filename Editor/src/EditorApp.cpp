@@ -88,7 +88,7 @@ bool EditorApp::Init()
     iconConfig.MergeMode = true;
     iconConfig.PixelSnapH = true;
     iconConfig.GlyphMinAdvanceX = 18.0f;
-    iconConfig.GlyphOffset = ImVec2(0.0f, 1.0f);
+    iconConfig.GlyphOffset = ImVec2(0.0f, 0.0f);
     const char* iconFontPath = "assets/fonts/fa-solid-900.ttf";
     const bool hasIconFont = std::filesystem::exists(iconFontPath);
     if (!hasIconFont)
