@@ -91,6 +91,7 @@ void Engine::renderApplication()
         0, projW, projH, 0, -100.0f, 100.0f
     );
 
+    m_spriteSystem2dRef->SetViewportSize(static_cast<int>(projW), static_cast<int>(projH));
     m_renderer.Begin(projection);
     m_spriteSystem2dRef->Update();
     m_scriptSystemRef->Update(m_deltaTime);
@@ -186,6 +187,7 @@ void Engine::UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight)
     Matrix4x4 projection = Matrix4x4::CreateOrthographicOffCenter(
         0.0f, (float)vpWidth, (float)vpHeight, 0.0f, -100.0f, 100.0f);
 
+    m_spriteSystem2dRef->SetViewportSize(vpWidth, vpHeight);
     m_renderer.Begin(projection);
     m_spriteSystem2dRef->Update();
     m_renderer.Flush();
@@ -202,6 +204,7 @@ void Engine::Close()
     m_ecs.DeleteAllEntities();
     m_contentLoader.Cleanup();
     m_frameProfiler.Shutdown();
+    m_renderer.Shutdown();
     m_window.Exit();
     Services::Shutdown();
 }

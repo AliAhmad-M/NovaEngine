@@ -9,6 +9,11 @@
 #include <Runtime/ContentLoader.h>
 #include <Editor/Context.h>
 #include <optional>
+#include <variant>
+#include <unordered_map>
+#include <vector>
+#include <string>
+#include <cstdint>
 #include <imgui.h>
 
 namespace Nova::Editor
@@ -58,6 +63,82 @@ namespace Nova::Editor
         bool m_pickerOpen = false;
         std::optional<PickerRequest> m_pendingPicker;
 
+        enum class ComponentKind
+        {
+            Transform2D,
+            Camera2D,
+            Sprite2D,
+            RigidBody2D,
+            Tilemap2D,
+            BehaviorScript
+        };
+
+        struct ComponentMenuState
+        {
+            bool canMoveUp = false;
+            bool canMoveDown = false;
+            bool canPaste = false;
+            bool canRemove = true;
+
+            bool resetRequested = false;
+            bool moveUpRequested = false;
+            bool moveDownRequested = false;
+            bool removeRequested = false;
+            bool copyRequested = false;
+            bool pasteRequested = false;
+        };
+
+        struct RigidBody2DClipboard
+        {
+            Vector2 centerOffset = Vector2::ZERO;
+            Shape2D shape = Shape2D::CIRCLE;
+            float radius = PHYSICS_PPM;
+            float fullWidth = PHYSICS_PPM;
+            float fullHeight = PHYSICS_PPM;
+            RigidBodyType2D bodyType = RigidBodyType2D::Dynamic;
+            bool isSensor = false;
+            bool applyGravity = true;
+            float density = 1.0f;
+            float restitution = 0.2f;
+            float friction = 0.5f;
+            bool lockRotation = false;
+            float linearDamping = 0.0f;
+            float angularDamping = 0.0f;
+            uint8_t collisionLayer = 1;
+            uint8_t collisionMask = 1;
+        };
+
+        struct Tilemap2DClipboard
+        {
+            std::string sourceMapPath;
+            std::vector<TilesetSource2D> tilesetSources;
+            int tileW = 16;
+            int tileH = 16;
+            int collisionLayer = 0;
+            std::string collisionGids;
+            std::string pendingTexturePath;
+            int pendingFirstgid = -1;
+        };
+
+        struct BehaviorScriptClipboard
+        {
+            std::string scriptPath;
+            std::string behaviorName;
+        };
+
+        using ComponentClipboard = std::variant<
+            std::monostate,
+            Transform2D,
+            Camera2D,
+            Sprite2D,
+            RigidBody2DClipboard,
+            Tilemap2DClipboard,
+            BehaviorScriptClipboard>;
+
+        bool hasComponent(EntityID entity, ComponentKind kind) const;
+        std::vector<ComponentKind>& getComponentOrder(const Scene* scene, EntityID entity);
+        static bool beginComponentHeader(const char* name, ComponentMenuState& menu, ImTextureID icon = 0);
+
         /**
          * @brief Draws the menu for adding components to the selected entity.
          */
@@ -65,8 +146,9 @@ namespace Nova::Editor
         /**
          * @brief Draws the inspector UI for a behavior script component.
          * @param sc Behavior script component to edit.
+         * @param menu Context menu state for the component header.
          */
-        void drawBehaviorScript(BehaviorScript& sc);
+        void drawBehaviorScript(BehaviorScript& sc, ComponentMenuState& menu);
         /**
          * @brief Generates a behavior script stub file.
          * @param path Output script path.
@@ -79,6 +161,11 @@ namespace Nova::Editor
 
         ECS* m_ecsRef;
         ContentLoader* m_contentLoaderRef;
+
+        // Per-entity display order for Move Up / Move Down
+        std::unordered_map<const Scene*, std::unordered_map<EntityID, std::vector<ComponentKind>>> m_componentOrder;
+        // Component clipboard for Copy Component / Paste Component Values
+        ComponentClipboard m_clipboard;
 
         // Component icons
         Texture* m_iconTransform = nullptr;

@@ -20,10 +20,16 @@ TilemapSystem2D::TilemapSystem2D()
 
 void TilemapSystem2D::Update(float)
 {
+    if (entities.empty()) return;
+
+    auto* transformSet = m_ecsRef->GetComponentSparseSet<Transform2D>();
+    auto* worldTransformSet = m_ecsRef->GetComponentSparseSet<WorldTransform2D>();
+    auto* tilemapSet = m_ecsRef->GetComponentSparseSet<Tilemap2D>();
+
     for (EntityID e : entities)
     {
-        auto* t = m_ecsRef->GetComponent<WorldTransform2D>(e);
-        auto* tm = m_ecsRef->GetComponent<Tilemap2D>(e);
+        auto* t = worldTransformSet->GetData(e);
+        auto* tm = tilemapSet->GetData(e);
         if (!t || !tm) continue;
 
         auto it = m_cachedVersions.find(e);
@@ -49,7 +55,7 @@ void TilemapSystem2D::Update(float)
 
         for (const TilemapChildEntity2D& child : tm->GetChildEntities())
         {
-            auto* tChild = m_ecsRef->GetComponent<Transform2D>(child.id);
+            auto* tChild = transformSet->GetData(child.id);
             if (!tChild) continue;
 
             if (child.type == TilemapChildType2D::LayerSprite)
@@ -70,7 +76,7 @@ void TilemapSystem2D::Update(float)
             }
 
             // Write through to WorldTransform2D so no second TransformSystem2D pass is needed.
-            if (auto* wChild = m_ecsRef->GetComponent<WorldTransform2D>(child.id))
+            if (auto* wChild = worldTransformSet->GetData(child.id))
             {
                 wChild->position = tChild->position;
                 wChild->rotation = tChild->rotation;

@@ -1,15 +1,16 @@
 #include <Editor/Project/ProjectSettings.h>
+#include <Core/Services.h>
+#include <Runtime/ContentLoader.h>
 #include <algorithm>
-#include <fstream>
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using namespace Nova;
 using namespace Nova::Editor;
 
 void ProjectSettings::Clear()
 {
     m_path.clear();
-    m_extra = json::object();
+    m_extra = Json::Object();
     m_input.clear();
     m_physics = PhysicsSettings{};
     m_window = WindowSettings{};
@@ -20,62 +21,72 @@ void ProjectSettings::Load(const fs::path& projectRoot)
     Clear();
     m_path = projectRoot / kFileName;
 
-    std::ifstream f(m_path);
-    if (!f)
+    if (!fs::exists(m_path))
         return;   // no file yet, first Save() creates it
 
-    json root = json::parse(f, nullptr, false);
-    if (root.is_discarded() || !root.is_object())
-        return;
-
-    if (auto it = root.find("input"); it != root.end() && it->is_object())
+    Json root;
+    if (Services::Has<ContentLoader>())
     {
-        if (auto b = it->find("bindings"); b != it->end() && b->is_array())
+        const Json* loaded = Services::Fetch<ContentLoader>()->LoadJson(m_path.string(), true);
+        if (!loaded || !loaded->IsObject())
+            return;
+        root = *loaded;
+    }
+    else
+    {
+        if (!root.LoadFromFile(m_path.string()) || !root.IsObject())
+            return;
+    }
+
+    if (root.Contains("input") && root["input"].IsObject())
+    {
+        const Json& inp = root["input"];
+        if (inp.Contains("bindings") && inp["bindings"].IsArray())
         {
-            for (const auto& e : *b)
+            for (const auto& e : inp["bindings"])
             {
-                if (e.is_object() &&
-                    e.contains("action") && e["action"].is_string() &&
-                    e.contains("key") && e["key"].is_number_integer())
+                if (e.IsObject() &&
+                    e.Contains("action") && e["action"].IsString() &&
+                    e.Contains("key") && e["key"].IsInt())
                 {
-                    m_input.push_back({ e["action"].get<std::string>(),
-                                        e["key"].get<int>() });
+                    m_input.push_back({ e["action"].AsString(),
+                                        e["key"].AsInt() });
                 }
             }
         }
-        root.erase("input");
+        root.Erase("input");
     }
 
-    if (auto it = root.find("physics"); it != root.end() && it->is_object())
+    if (root.Contains("physics") && root["physics"].IsObject())
     {
-        const auto& p = *it;
-        if (p.contains("gravityX") && p["gravityX"].is_number())
-            m_physics.gravityX = p["gravityX"].get<float>();
-        if (p.contains("gravityY") && p["gravityY"].is_number())
-            m_physics.gravityY = p["gravityY"].get<float>();
-        if (p.contains("subStepCount") && p["subStepCount"].is_number_integer())
-            m_physics.subStepCount = std::max(1, p["subStepCount"].get<int>());
-        if (p.contains("enableSleeping") && p["enableSleeping"].is_boolean())
-            m_physics.enableSleeping = p["enableSleeping"].get<bool>();
-        if (p.contains("enableContinuous") && p["enableContinuous"].is_boolean())
-            m_physics.enableContinuous = p["enableContinuous"].get<bool>();
-        root.erase("physics");
+        const Json& p = root["physics"];
+        if (p.Contains("gravityX") && p["gravityX"].IsNumber())
+            m_physics.gravityX = p["gravityX"].AsFloat();
+        if (p.Contains("gravityY") && p["gravityY"].IsNumber())
+            m_physics.gravityY = p["gravityY"].AsFloat();
+        if (p.Contains("subStepCount") && p["subStepCount"].IsInt())
+            m_physics.subStepCount = std::max(1, p["subStepCount"].AsInt());
+        if (p.Contains("enableSleeping") && p["enableSleeping"].IsBool())
+            m_physics.enableSleeping = p["enableSleeping"].AsBool();
+        if (p.Contains("enableContinuous") && p["enableContinuous"].IsBool())
+            m_physics.enableContinuous = p["enableContinuous"].AsBool();
+        root.Erase("physics");
     }
 
-    if (auto it = root.find("window"); it != root.end() && it->is_object())
+    if (root.Contains("window") && root["window"].IsObject())
     {
-        const auto& w = *it;
-        if (w.contains("width") && w["width"].is_number_integer())
-            m_window.width = std::max(1, w["width"].get<int>());
-        if (w.contains("height") && w["height"].is_number_integer())
-            m_window.height = std::max(1, w["height"].get<int>());
-        if (w.contains("windowMode") && w["windowMode"].is_number_integer())
-            m_window.windowMode = std::clamp(w["windowMode"].get<int>(), 0, 2);
-        if (w.contains("resizable") && w["resizable"].is_boolean())
-            m_window.resizable = w["resizable"].get<bool>();
-        if (w.contains("stretchMode") && w["stretchMode"].is_number_integer())
-            m_window.stretchMode = std::clamp(w["stretchMode"].get<int>(), 0, 2);
-        root.erase("window");
+        const Json& w = root["window"];
+        if (w.Contains("width") && w["width"].IsInt())
+            m_window.width = std::max(1, w["width"].AsInt());
+        if (w.Contains("height") && w["height"].IsInt())
+            m_window.height = std::max(1, w["height"].AsInt());
+        if (w.Contains("windowMode") && w["windowMode"].IsInt())
+            m_window.windowMode = std::clamp(w["windowMode"].AsInt(), 0, 2);
+        if (w.Contains("resizable") && w["resizable"].IsBool())
+            m_window.resizable = w["resizable"].AsBool();
+        if (w.Contains("stretchMode") && w["stretchMode"].IsInt())
+            m_window.stretchMode = std::clamp(w["stretchMode"].AsInt(), 0, 2);
+        root.Erase("window");
     }
 
     m_extra = std::move(root);
@@ -86,37 +97,33 @@ bool ProjectSettings::Save() const
     if (m_path.empty())
         return false;
 
-    json root = m_extra;
+    Json root = m_extra;
     root["version"] = 1;
 
-    json arr = json::array();
+    Json arr = Json::Array();
     for (const auto& b : m_input)
-        arr.push_back({ {"action", b.action}, {"key", b.key} });
+        arr.PushBack(Json::Object({ {"action", b.action}, {"key", b.key} }));
     root["input"]["bindings"] = std::move(arr);
 
-    root["physics"] = {
+    root["physics"] = Json::Object({
         { "gravityX", m_physics.gravityX },
         { "gravityY", m_physics.gravityY },
         { "subStepCount", m_physics.subStepCount },
         { "enableSleeping", m_physics.enableSleeping },
         { "enableContinuous", m_physics.enableContinuous }
-    };
+    });
 
-    root["window"] = {
+    root["window"] = Json::Object({
         { "width", m_window.width },
         { "height", m_window.height },
         { "windowMode", m_window.windowMode },
         { "resizable", m_window.resizable },
         { "stretchMode", m_window.stretchMode }
-    };
+    });
 
     const fs::path tmp = m_path.string() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out)
-            return false;
-        out << root.dump(4);
-    }
+    if (!root.SaveToFile(tmp.string(), 4))
+        return false;
 
     std::error_code ec;
     fs::rename(tmp, m_path, ec);

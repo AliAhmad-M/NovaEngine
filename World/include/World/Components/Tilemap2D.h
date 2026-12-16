@@ -3,10 +3,9 @@
 #include <Core/ECS/ECS.h>
 #include <Core/Services.h>
 #include <Core/Debug.h>
+#include <Core/Utilities/Json.h>
 #include <Graphics/Texture.h>
-#include <nlohmann/json.hpp>
 #include <algorithm>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -199,26 +198,31 @@ namespace Nova
         void LoadTilemap(const std::string& mapPath)
         {
             Debug::LogInfo("Loading tilemap file: %s", mapPath.c_str());
-            std::ifstream mapfile(mapPath);
 
-            if (!mapfile.is_open())
+            Json mapfilejson;
+            if (!mapfilejson.LoadFromFile(mapPath))
             {
-                Debug::LogError("Failed to open tilemap");
+                Debug::LogError("Failed to open tilemap: %s", mapPath.c_str());
                 return;
             }
 
-            nlohmann::json mapfilejson;
-            try
+            LoadTilemap(mapfilejson, mapPath);
+        }
+
+        /**
+         * @brief Load finite or infinite tilemap layer data from a parsed Json object.
+         * @param mapfilejson Parsed JSON object representing the tilemap.
+         * @param mapPath Optional source file path to record for serialization.
+         */
+        void LoadTilemap(const Json& mapfilejson, const std::string& mapPath = "")
+        {
+            if (!mapfilejson.IsObject())
             {
-                mapfilejson = nlohmann::json::parse(mapfile);
-            }
-            catch (const nlohmann::json::parse_error& e)
-            {
-                Debug::LogWarn("Unable to load tilemap: %s", e.what());
+                Debug::LogWarn("Unable to load tilemap: invalid JSON data");
                 return;
             }
 
-            bool isInfinite = mapfilejson.value("infinite", false);
+            bool isInfinite = mapfilejson.Value("infinite", false);
 
             if (isInfinite)
             {
@@ -231,7 +235,8 @@ namespace Nova
                 loadFiniteTilemap(mapfilejson);
             }
 
-            m_sourceMapPath = mapPath;
+            if (!mapPath.empty())
+                m_sourceMapPath = mapPath;
 
             Debug::LogInfo("Tilemap '%s' loaded successfully", mapPath.c_str());
         }
@@ -569,24 +574,26 @@ namespace Nova
          * @brief Parse a fixed-dimension tilemap from JSON data.
          * @param mapfilejson Parsed JSON object representing the tilemap.
          */
-        void loadFiniteTilemap(const nlohmann::json& mapfilejson)
+        void loadFiniteTilemap(const Json& mapfilejson)
         {
-            m_mapW = mapfilejson["width"];
-            m_mapH = mapfilejson["height"];
+            m_mapW = mapfilejson["width"].AsInt();
+            m_mapH = mapfilejson["height"].AsInt();
 
-            initTextureMap((int)mapfilejson["layers"].size(), m_mapH, m_mapW);
+            const Json& layers = mapfilejson["layers"];
+            initTextureMap((int)layers.Size(), m_mapH, m_mapW);
 
-            for (size_t i = 0; i < mapfilejson["layers"].size(); i++)
+            for (size_t i = 0; i < layers.Size(); i++)
             {
-                auto layout = mapfilejson["layers"][i]["data"];
-                if (mapfilejson["layers"][i].contains("name"))
-                    m_layers[i].name = mapfilejson["layers"][i]["name"];
+                const Json& layer = layers[i];
+                const Json& layout = layer["data"];
+                if (layer.Contains("name"))
+                    m_layers[i].name = layer["name"].AsString();
 
-                for (size_t j = 0; j < layout.size(); j++)
+                for (size_t j = 0; j < layout.Size(); j++)
                 {
                     size_t row = j / m_mapW;
                     size_t col = j % m_mapW;
-                    int rawGid = layout[j];
+                    int rawGid = layout[j].AsInt();
                     m_layers[i].grid[row][col] = rawGid - 1;
                 }
             }
@@ -596,21 +603,22 @@ namespace Nova
          * @brief Parse a chunk-based infinite tilemap from JSON data and normalize coordinates.
          * @param mapfilejson Parsed JSON object representing the tilemap.
          */
-        void loadInfiniteTilemap(const nlohmann::json& mapfilejson)
+        void loadInfiniteTilemap(const Json& mapfilejson)
         {
             int minX = INT_MAX, minY = INT_MAX, maxX = INT_MIN, maxY = INT_MIN;
+            const Json& layers = mapfilejson["layers"];
 
-            for (size_t layerIdx = 0; layerIdx < mapfilejson["layers"].size(); layerIdx++)
+            for (size_t layerIdx = 0; layerIdx < layers.Size(); layerIdx++)
             {
-                const auto& layer = mapfilejson["layers"][layerIdx];
-                if (layer.contains("chunks") && !layer["chunks"].empty())
+                const Json& layer = layers[layerIdx];
+                if (layer.Contains("chunks") && !layer["chunks"].Empty())
                 {
                     for (const auto& chunk : layer["chunks"])
                     {
-                        int chunkX = chunk["x"];
-                        int chunkY = chunk["y"];
-                        int chunkWidth = chunk["width"];
-                        int chunkHeight = chunk["height"];
+                        int chunkX = chunk["x"].AsInt();
+                        int chunkY = chunk["y"].AsInt();
+                        int chunkWidth = chunk["width"].AsInt();
+                        int chunkHeight = chunk["height"].AsInt();
 
                         minX = std::min(minX, chunkX);
                         minY = std::min(minY, chunkY);
@@ -631,24 +639,24 @@ namespace Nova
             m_offset.x = (float)minX;
             m_offset.y = (float)minY;
 
-            initTextureMap((int)mapfilejson["layers"].size(), m_mapH, m_mapW);
+            initTextureMap((int)layers.Size(), m_mapH, m_mapW);
 
-            for (size_t layerIdx = 0; layerIdx < mapfilejson["layers"].size(); layerIdx++)
+            for (size_t layerIdx = 0; layerIdx < layers.Size(); layerIdx++)
             {
-                const auto& layer = mapfilejson["layers"][layerIdx];
-                if (layer.contains("name"))
-                    m_layers[layerIdx].name = layer["name"];
+                const Json& layer = layers[layerIdx];
+                if (layer.Contains("name"))
+                    m_layers[layerIdx].name = layer["name"].AsString();
 
-                if (!layer.contains("chunks") || layer["chunks"].empty()) continue;
+                if (!layer.Contains("chunks") || layer["chunks"].Empty()) continue;
 
                 for (const auto& chunk : layer["chunks"])
                 {
-                    int chunkX = chunk["x"];
-                    int chunkY = chunk["y"];
-                    int chunkWidth = chunk["width"];
-                    auto chunkData = chunk["data"];
+                    int chunkX = chunk["x"].AsInt();
+                    int chunkY = chunk["y"].AsInt();
+                    int chunkWidth = chunk["width"].AsInt();
+                    const Json& chunkData = chunk["data"];
 
-                    for (int chunkTileIdx = 0; chunkTileIdx < (int)chunkData.size(); chunkTileIdx++)
+                    for (int chunkTileIdx = 0; chunkTileIdx < (int)chunkData.Size(); chunkTileIdx++)
                     {
                         int localCol = chunkTileIdx % chunkWidth;
                         int localRow = chunkTileIdx / chunkWidth;
@@ -660,7 +668,7 @@ namespace Nova
                             globalCol >= m_mapW || globalRow >= m_mapH)
                             continue;
 
-                        int tileId = chunkData[chunkTileIdx];
+                        int tileId = chunkData[chunkTileIdx].AsInt();
                         m_layers[layerIdx].grid[globalRow][globalCol] = tileId - 1;
                     }
                 }

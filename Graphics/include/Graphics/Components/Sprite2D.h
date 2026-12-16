@@ -41,25 +41,32 @@ namespace Nova
      */
     struct Sprite2D
     {
+        // --- Hot rendering fields (packed into a single 64-byte cache line) ---
         Texture* texture = nullptr;
-        std::string texturePath;
 
         int frame = 0;   // Current frame
-		int zIndex = 0;  // Rendering layer depth
+        int zIndex = 0;  // Rendering layer depth
         int hframes = 1; // Total frames in one row
         int vframes = 1; // Total frames in one column
+
+        float ySortOrigin = 0.0f; // Y sort origin offset
+
+        bool fliph = false;      // Horizontal flip
+        bool flipv = false;      // Vertical flip
+        bool applyYSort = false; // Flag to apply Y sorting for this sprite
+
+    private:
+        Sprite2DAnimCache m_animCache;
+
+    public:
+        // --- Cold / infrequent fields ---
+        std::string texturePath;
 
         Rectangle src;  // Sprite src rect
         Rectangle dst;  // Sprite dst rect
 
         // Animation map
         std::unordered_map<std::string, Sprite2DAnimationData> animations{};
-
-        bool fliph = false; // Horizontal flip
-        bool flipv = false; // Vertical flip
-
-		float ySortOrigin = 0.0f; // Y sort origin offset
-		bool applyYSort = false;  // Flag to apply Y sorting for this sprite
 
         /**
          * @brief Construct a sprite component.
@@ -69,16 +76,19 @@ namespace Nova
          * @param zIndex Rendering layer depth.
          */
         Sprite2D(Texture* texture = nullptr, int hframes = 1, int vframes = 1, int zIndex = 0)
-			: texture(texture), frame(0), hframes(hframes), vframes(vframes), zIndex(zIndex)
+            : texture(texture), frame(0), zIndex(zIndex), hframes(hframes), vframes(vframes)
         {
-            // Initialize the default "none" animation
-            animations["none"] = Sprite2DAnimationData();
+            // Default animation is "none", so the cached active animation is already valid (nullptr)
+            m_animCache.ptr = nullptr;
+            m_animCache.valid = true;
 
             if (texture)
             {
+                const int safeH = hframes > 0 ? hframes : 1;
+                const int safeV = vframes > 0 ? vframes : 1;
                 src.SetDimensions(
-                    (float)texture->GetFrameWidth(hframes),
-                    (float)texture->GetFrameHeight(vframes)
+                    (float)texture->GetFrameWidth(safeH),
+                    (float)texture->GetFrameHeight(safeV)
                 );
             }
         }
@@ -112,6 +122,14 @@ namespace Nova
          */
         void SetAnimation(const std::string& name)
         {
+            if (name == "none")
+            {
+                m_animation = "none";
+                m_animCache.ptr = nullptr;
+                m_animCache.valid = true;
+                return;
+            }
+
             if (animations.find(name) == animations.end())
             {
                 Debug::LogWarn("Animation '%s' does not exist", name.c_str());
@@ -154,7 +172,7 @@ namespace Nova
             {
                 m_animCache.ptr = nullptr;
 
-                if (m_animation != "none")
+                if (!animations.empty() && m_animation != "none")
                 {
                     auto it = animations.find(m_animation);
                     if (it != animations.end() && !it->second.frames.empty())
@@ -211,6 +229,5 @@ namespace Nova
 
     private:
         std::string m_animation = "none";
-        Sprite2DAnimCache m_animCache;
     };
 }

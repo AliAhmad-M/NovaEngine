@@ -335,14 +335,18 @@ void RigidBodySystem2D::OnEntityRemoved(EntityID e)
 
 void RigidBodySystem2D::OnAllEntitiesRemoved()
 {
-    for (EntityID e : entities)
+    if (!entities.empty())
     {
-        // Clear ID and fixture
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
-        if (rb)
+        auto* rigidBodySet = m_ecs->GetComponentSparseSet<RigidBody2D>();
+        for (EntityID e : entities)
         {
-            rb->body = b2_nullBodyId;
-            rb->fixture = b2_nullShapeId;
+            // Clear ID and fixture
+            auto* rb = rigidBodySet->GetData(e);
+            if (rb)
+            {
+                rb->body = b2_nullBodyId;
+                rb->fixture = b2_nullShapeId;
+            }
         }
     }
 
@@ -379,6 +383,9 @@ void RigidBodySystem2D::Update(float dt)
 {
     if (dt <= 0.0f || B2_IS_NULL(m_worldId)) return;
 
+    auto* transformSet = m_ecs->GetComponentSparseSet<Transform2D>();
+    auto* rigidBodySet = m_ecs->GetComponentSparseSet<RigidBody2D>();
+
     // Kinematic bodies
     static std::vector<EntityID> drivenByTransform;
     drivenByTransform.clear();
@@ -389,8 +396,8 @@ void RigidBodySystem2D::Update(float dt)
 
     for (EntityID e : entities)
     {
-        auto* t = m_ecs->GetComponent<Transform2D>(e);
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+        auto* t = transformSet->GetData(e);
+        auto* rb = rigidBodySet->GetData(e);
         if (!t || !rb || B2_IS_NULL(rb->body)) continue;
 
         if (t->scale.x != rb->lastSyncedScale.x || t->scale.y != rb->lastSyncedScale.y)
@@ -462,7 +469,7 @@ void RigidBodySystem2D::Update(float dt)
 
     for (EntityID e : entities)
     {
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+        auto* rb = rigidBodySet->GetData(e);
         if (!rb || B2_IS_NULL(rb->body)) continue;
         if (rb->GetBodyType() != RigidBodyType2D::Dynamic) continue;
 
@@ -480,7 +487,7 @@ void RigidBodySystem2D::Update(float dt)
         s_dumped = true;
         for (EntityID e : entities)
         {
-            auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+            auto* rb = rigidBodySet->GetData(e);
             if (!rb || B2_IS_NULL(rb->fixture)) continue;
             b2AABB box = b2Shape_GetAABB(rb->fixture);
         }
@@ -491,20 +498,20 @@ void RigidBodySystem2D::Update(float dt)
     // The kinematic bodies have reached their target
     for (EntityID e : drivenByTransform)
     {
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+        auto* rb = rigidBodySet->GetData(e);
         if (!rb || B2_IS_NULL(rb->body)) continue;
 
         b2Body_SetLinearVelocity(rb->body, { 0.0f, 0.0f });
         b2Body_SetAngularVelocity(rb->body, 0.0f);
     }
 
-    syncFromBox2D();
-    processContacts();
+    syncFromBox2D(transformSet, rigidBodySet);
+    processContacts(rigidBodySet);
 
     // Compute kinematic collision states from the move results
     for (const KinematicMoveResult& r : moveResults)
     {
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(r.entity);
+        auto* rb = rigidBodySet->GetData(r.entity);
         if (!rb || !r.colliding) continue;
 
         rb->isColliding = true;
@@ -512,12 +519,12 @@ void RigidBodySystem2D::Update(float dt)
     }
 }
 
-void RigidBodySystem2D::syncFromBox2D()
+void RigidBodySystem2D::syncFromBox2D(SparseSet<Transform2D>* transformSet, SparseSet<RigidBody2D>* rigidBodySet)
 {
     for (EntityID e : entities)
     {
-        auto* t = m_ecs->GetComponent<Transform2D>(e);
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+        auto* t = transformSet->GetData(e);
+        auto* rb = rigidBodySet->GetData(e);
 
         if (!t || !rb || B2_IS_NULL(rb->body)) continue;
 
@@ -534,7 +541,7 @@ void RigidBodySystem2D::syncFromBox2D()
     }
 }
 
-void RigidBodySystem2D::processContacts()
+void RigidBodySystem2D::processContacts(SparseSet<RigidBody2D>* rigidBodySet)
 {
     static std::vector<b2ContactData> contactBuffer;
     static std::vector<b2ShapeId> overlapBuffer;
@@ -542,7 +549,7 @@ void RigidBodySystem2D::processContacts()
     // Solid contacts
     for (EntityID e : entities)
     {
-        auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+        auto* rb = rigidBodySet->GetData(e);
         if (!rb) continue;
 
         rb->isColliding = false;
@@ -584,7 +591,7 @@ void RigidBodySystem2D::processContacts()
     // Sensors
     for (EntityID e : entities)
     {
-        auto* rbSensor = m_ecs->GetComponent<RigidBody2D>(e);
+        auto* rbSensor = rigidBodySet->GetData(e);
         if (!rbSensor || !rbSensor->IsSensor()) continue;
         if (B2_IS_NULL(rbSensor->body) || B2_IS_NULL(rbSensor->fixture)) continue;
 
@@ -600,7 +607,7 @@ void RigidBodySystem2D::processContacts()
         for (int i = 0; i < count; i++)
         {
             EntityID eVisitor = entityFromBody(b2Shape_GetBody(overlapBuffer[i]));
-            auto* rbVisitor = m_ecs->GetComponent<RigidBody2D>(eVisitor);
+            auto* rbVisitor = rigidBodySet->GetData(eVisitor);
             if (rbVisitor) rbVisitor->isColliding = true;
         }
     }

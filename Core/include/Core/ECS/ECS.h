@@ -233,6 +233,17 @@ namespace Nova
         }
 
         /**
+         * @brief Gets direct pointer to a component type's sparse set for fast batch iteration
+         * @tparam T Component type
+         * @return Pointer to the component sparse set
+         */
+        template <typename T>
+        SparseSet<T>* GetComponentSparseSet()
+        {
+            return getComponentSparseSet<T>();
+        }
+
+        /**
          * @brief Gets the unique ID for a component type
          * @tparam T Component type
          * @return Component ID

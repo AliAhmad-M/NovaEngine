@@ -41,6 +41,13 @@ void TransformSystem2D::WarnOnce(EntityID entity, const char* reason)
 
 void TransformSystem2D::Update(float)
 {
+    if (entities.empty()) return;
+
+    auto* transformSet = m_ecsRef->GetComponentSparseSet<Transform2D>();
+    auto* worldTransformSet = m_ecsRef->GetComponentSparseSet<WorldTransform2D>();
+    auto* parentSet = m_ecsRef->GetComponentSparseSet<Parent>();
+    auto* rigidBodySet = m_ecsRef->GetComponentSparseSet<RigidBody2D>();
+
     // Frame counter
     if (++m_frame == 0)
     {
@@ -49,13 +56,17 @@ void TransformSystem2D::Update(float)
     }
 
     for (EntityID entity : entities)
-        Resolve(entity, 0);
+        Resolve(entity, 0, transformSet, worldTransformSet, parentSet, rigidBodySet);
 }
 
-void TransformSystem2D::Resolve(EntityID entity, unsigned int depth)
+void TransformSystem2D::Resolve(EntityID entity, unsigned int depth,
+    SparseSet<Transform2D>* transformSet,
+    SparseSet<WorldTransform2D>* worldTransformSet,
+    SparseSet<Parent>* parentSet,
+    SparseSet<RigidBody2D>* rigidBodySet)
 {
-    Transform2D* local = m_ecsRef->GetComponent<Transform2D>(entity);
-    WorldTransform2D* world = m_ecsRef->GetComponent<WorldTransform2D>(entity);
+    Transform2D* local = transformSet->GetData(entity);
+    WorldTransform2D* world = worldTransformSet->GetData(entity);
     if (!local || !world) return;
 
     CacheEntry& c = m_cache[entity];    // references stay valid even if the map rehashes
@@ -63,15 +74,15 @@ void TransformSystem2D::Resolve(EntityID entity, unsigned int depth)
 
     // Effective parent
     EntityID parentId = INVALID_ENTITY;
-    if (Parent* parent = m_ecsRef->GetComponent<Parent>(entity))
+    if (Parent* parent = parentSet->GetData(entity))
     {
         if (!m_ecsRef->EntityExists(parent->id) ||
-            !m_ecsRef->HasComponent<Transform2D>(parent->id))
+            !transformSet->HasData(parent->id))
             WarnOnce(entity, "has a missing or invalid parent; treating it as a root");
         else
             parentId = parent->id;
     }
-    if (m_ecsRef->HasComponent<RigidBody2D>(entity))
+    if (rigidBodySet->HasData(entity))
         parentId = INVALID_ENTITY;
 
     if (c.visiting)
@@ -93,8 +104,8 @@ void TransformSystem2D::Resolve(EntityID entity, unsigned int depth)
         }
         else
         {
-            Resolve(parentId, depth + 1);
-            parentWorld = m_ecsRef->GetComponent<WorldTransform2D>(parentId);
+            Resolve(parentId, depth + 1, transformSet, worldTransformSet, parentSet, rigidBodySet);
+            parentWorld = worldTransformSet->GetData(parentId);
             if (parentWorld) parentVersion = parentWorld->version;
         }
     }

@@ -1,7 +1,7 @@
 #pragma once
 #include <Graphics/Texture.h>
 #include <Graphics/Font.h>
-#include <nlohmann/json.hpp>
+#include <Core/Utilities/Json.h>
 #include <unordered_map>
 #include <string>
 
@@ -44,6 +44,21 @@ namespace Nova
         std::string GetFontPath(const Font* font);
 
         /**
+         * @brief Loads or retrieves a JSON document by path.
+         * @param path File path to the JSON file.
+         * @param forceReload When true, reloads the file from disk even if cached.
+         * @return Pointer to Json, nullptr if loading fails.
+         */
+        Json* LoadJson(const std::string& path, bool forceReload = false);
+
+        /**
+         * @brief Gets the file path of a loaded JSON document.
+         * @param json Pointer to the JSON document.
+         * @return File path of the JSON document, or empty string if not found.
+         */
+        std::string GetJsonPath(const Json* json);
+
+        /**
          * @brief Cleans up all loaded assets.
          */
         void Cleanup();
@@ -54,6 +69,9 @@ namespace Nova
 
         // Map from paths to loaded fonts.
         std::unordered_map<std::string, Font> m_fonts;
+
+        // Map from paths to loaded JSON documents.
+        std::unordered_map<std::string, Json> m_jsons;
     };
 
 }

@@ -16,6 +16,7 @@
 #include <cmath>
 #include <array>
 #include <sstream>
+#include <fstream>
 #include <vector>
 #include <algorithm>
 #include <filesystem>
@@ -62,8 +63,7 @@ static void FieldReadOnly(const char* label, const char* value)
     ImGui::PopID();
 }
 
-static bool BeginComponent(const char* name, bool* removeRequested = nullptr,
-    ImTextureID icon = 0)
+bool InspectorPanel::beginComponentHeader(const char* name, ComponentMenuState& menu, ImTextureID icon)
 {
     ImGui::PushID(name);
 
@@ -80,7 +80,10 @@ static bool BeginComponent(const char* name, bool* removeRequested = nullptr,
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, Theme::RaisedHover());
     bool open = ImGui::TreeNodeEx("##header", flags);
     ImGui::PopStyleColor(3);
-    
+
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+        ImGui::OpenPopup("##ComponentCtx");
+
     float lineHeight = ImGui::GetFrameHeight();
     float textHeight = ImGui::GetTextLineHeight();
 
@@ -98,7 +101,6 @@ static bool BeginComponent(const char* name, bool* removeRequested = nullptr,
     // Label after the icon
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (lineHeight - textHeight) * 0.5f);
     ImGui::TextUnformatted(name);
-    
 
     // Button with 3 dots
     float btnW = ImGui::GetFrameHeight() - 2.0f;
@@ -119,16 +121,21 @@ static bool BeginComponent(const char* name, bool* removeRequested = nullptr,
     {
         ImGui::TextDisabled("%s", name);
         ImGui::Separator();
-        if (ImGui::MenuItem("Reset")) {}
+        if (ImGui::MenuItem("Reset"))
+            menu.resetRequested = true;
         ImGui::Separator();
-        if (ImGui::MenuItem("Move Up")) {}
-        if (ImGui::MenuItem("Move Down")) {}
+        if (ImGui::MenuItem("Move Up", nullptr, false, menu.canMoveUp))
+            menu.moveUpRequested = true;
+        if (ImGui::MenuItem("Move Down", nullptr, false, menu.canMoveDown))
+            menu.moveDownRequested = true;
         ImGui::Separator();
-        if (removeRequested && ImGui::MenuItem("Remove Component"))
-            *removeRequested = true;
+        if (menu.canRemove && ImGui::MenuItem("Remove Component"))
+            menu.removeRequested = true;
         ImGui::Separator();
-        if (ImGui::MenuItem("Copy Component")) {}
-        if (ImGui::MenuItem("Paste Component Values")) {}
+        if (ImGui::MenuItem("Copy Component"))
+            menu.copyRequested = true;
+        if (ImGui::MenuItem("Paste Component Values", nullptr, false, menu.canPaste))
+            menu.pasteRequested = true;
         ImGui::EndPopup();
     }
 
@@ -161,24 +168,69 @@ static void EndPropertyTable()
 
 static void NextRow() { ImGui::TableNextRow(); }
 
-template<typename T>
-void drawComponent(
+template<typename T, typename MenuState>
+static void drawComponent(
     const char* label,
-    T& component, ImTextureID icon,
-    std::function<void()> onRemove,
+    T& component,
+    ImTextureID icon,
+    MenuState& menu,
+    bool (*beginHeader)(const char*, MenuState&, ImTextureID),
     EditorFields::PickerFn picker = nullptr)
 {
-    bool removeRequested = false;
-    if (!BeginComponent(label, &removeRequested, icon)) return;
+    if (beginHeader(label, menu, icon))
+    {
+        BeginPropertyTable();
+        EditorFields visitor;
+        visitor.requestPicker = picker;
+        component.ReflectFields(visitor);
+        EndPropertyTable();
+        EndComponent();
+    }
+}
 
-    BeginPropertyTable();
-    EditorFields visitor;
-    visitor.requestPicker = picker;
-    component.ReflectFields(visitor);
-    EndPropertyTable();
-    EndComponent();
+bool InspectorPanel::hasComponent(EntityID entity, ComponentKind kind) const
+{
+    switch (kind)
+    {
+    case ComponentKind::Transform2D:    return m_ecsRef->HasComponent<Transform2D>(entity);
+    case ComponentKind::Camera2D:       return m_ecsRef->HasComponent<Camera2D>(entity);
+    case ComponentKind::Sprite2D:       return m_ecsRef->HasComponent<Sprite2D>(entity);
+    case ComponentKind::RigidBody2D:    return m_ecsRef->HasComponent<RigidBody2D>(entity);
+    case ComponentKind::Tilemap2D:      return m_ecsRef->HasComponent<Tilemap2D>(entity);
+    case ComponentKind::BehaviorScript: return m_ecsRef->HasComponent<BehaviorScript>(entity);
+    }
+    return false;
+}
 
-    if (removeRequested) { s_changed = true; onRemove(); }
+std::vector<InspectorPanel::ComponentKind>& InspectorPanel::getComponentOrder(const Scene* scene, EntityID entity)
+{
+    auto& order = m_componentOrder[scene][entity];
+
+    // Remove components no longer present on the entity
+    order.erase(std::remove_if(order.begin(), order.end(),
+        [this, entity](ComponentKind k) { return !hasComponent(entity, k); }),
+        order.end());
+
+    // Append any present components not yet tracked in default order
+    static constexpr ComponentKind kDefaultOrder[] = {
+        ComponentKind::Transform2D,
+        ComponentKind::Camera2D,
+        ComponentKind::Sprite2D,
+        ComponentKind::RigidBody2D,
+        ComponentKind::Tilemap2D,
+        ComponentKind::BehaviorScript
+    };
+
+    for (ComponentKind k : kDefaultOrder)
+    {
+        if (hasComponent(entity, k) &&
+            std::find(order.begin(), order.end(), k) == order.end())
+        {
+            order.push_back(k);
+        }
+    }
+
+    return order;
 }
 
 void InspectorPanel::Draw()
@@ -256,200 +308,460 @@ void InspectorPanel::Draw()
     ImGuiContext& g = *ImGui::GetCurrentContext();
     const bool editedBefore = g.ActiveIdHasBeenEditedThisFrame;
 
-    // Draw each component section if the entity has that component
-    if (Transform2D* t = m_ecsRef->GetComponent<Transform2D>(entity))
+    // Draw each component section in the entity's inspector order
+    auto& componentOrder = getComponentOrder(m_ctxRef->activeSceneRef, entity);
+    int moveIndex = -1;
+    int moveDelta = 0;
+
+    for (size_t i = 0; i < componentOrder.size(); ++i)
     {
-        ImTextureID iconHandle = m_iconTransform ? (ImTextureID)(intptr_t)m_iconTransform->GetHandle() : 0;
-        drawComponent("Transform2D", *t, iconHandle,
-            [&]
+        ComponentKind kind = componentOrder[i];
+        ComponentMenuState menu;
+        menu.canMoveUp = (i > 0);
+        menu.canMoveDown = (i + 1 < componentOrder.size());
+
+        switch (kind)
+        {
+        case ComponentKind::Transform2D:
+            if (Transform2D* t = m_ecsRef->GetComponent<Transform2D>(entity))
             {
-                m_ecsRef->RemoveComponent<Transform2D>(entity);
-                if (m_ecsRef->HasComponent<WorldTransform2D>(entity))
-                    m_ecsRef->RemoveComponent<WorldTransform2D>(entity);
-            });
-    }
+                menu.canPaste = std::holds_alternative<Transform2D>(m_clipboard);
+                ImTextureID iconHandle = m_iconTransform ? (ImTextureID)(intptr_t)m_iconTransform->GetHandle() : 0;
+                drawComponent("Transform2D", *t, iconHandle, menu, &InspectorPanel::beginComponentHeader);
 
-    if (Camera2D* c = m_ecsRef->GetComponent<Camera2D>(entity))
-    {
-        ImTextureID iconHandle = m_iconCamera ? (ImTextureID)(intptr_t)m_iconCamera->GetHandle() : 0;
-		drawComponent("Camera2D", *c, iconHandle,
-			[&] { m_ecsRef->RemoveComponent<Camera2D>(entity); });
-    }
-
-    if (Sprite2D* s = m_ecsRef->GetComponent<Sprite2D>(entity))
-    {
-        ImTextureID iconHandle = m_iconSprite ? (ImTextureID)(intptr_t)m_iconSprite->GetHandle() : 0;
-
-        std::string before = s->texture
-            ? ToProjectRelative(m_contentLoaderRef->GetTexturePath(s->texture), projectRoot) : "";
-        s->texturePath = before;
-
-        auto picker = [this, entity, projectRoot](const char*, const char*,
-            std::function<void(const std::string&)>)
-            {
-                std::string assetsDir = projectRoot.empty() ? "" : (projectRoot / "assets").string();
-                std::string picked = OpenNativeFileDialog("Select Texture", "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)", "*.png;*.jpg;*.jpeg;*.bmp;*.tga", assetsDir);
-                if (picked.empty()) return;
-
-                Sprite2D* sp = m_ecsRef->GetComponent<Sprite2D>(entity);
-                if (!sp) return;
-                if (Texture* loaded = m_contentLoaderRef->LoadTexture(picked))
+                if (menu.copyRequested)
+                    m_clipboard = *t;
+                if (menu.resetRequested)
                 {
-                    sp->texture = loaded;
+                    *t = Transform2D();
                     s_changed = true;
-                    sp->texturePath = ToProjectRelative(picked, projectRoot);
-                    if (m_ctxRef->scenePanelRef) m_ctxRef->scenePanelRef->MarkSceneAsDirty();
                 }
-            };
-
-        drawComponent("Sprite2D", *s, iconHandle,
-            [&] { m_ecsRef->RemoveComponent<Sprite2D>(entity); },
-            picker);
-
-        s = m_ecsRef->GetComponent<Sprite2D>(entity);
-        if (s)
-        {
-            if (s->texturePath != before)
-            {
-                Texture* loaded = m_contentLoaderRef->LoadTexture(
-                    ResolveProjectPath(s->texturePath, projectRoot).string());
-                if (loaded) s->texture = loaded;
-                else        s->texturePath = before;
+                if (menu.pasteRequested && menu.canPaste)
+                {
+                    *t = std::get<Transform2D>(m_clipboard);
+                    s_changed = true;
+                }
+                if (menu.removeRequested)
+                {
+                    m_ecsRef->RemoveComponent<Transform2D>(entity);
+                    if (m_ecsRef->HasComponent<WorldTransform2D>(entity))
+                        m_ecsRef->RemoveComponent<WorldTransform2D>(entity);
+                    s_changed = true;
+                }
             }
-            s->hframes = std::max(s->hframes, 1);
-            s->vframes = std::max(s->vframes, 1);
-            s->frame = std::clamp(s->frame, 0, s->hframes * s->vframes - 1);
-        }
-    }
+            break;
 
-    if (RigidBody2D* rb = m_ecsRef->GetComponent<RigidBody2D>(entity))
-    {
-        ImTextureID iconHandle = m_iconRigidbody ? (ImTextureID)(intptr_t)m_iconRigidbody->GetHandle() : 0;
-        drawComponent("RigidBody2D", *rb, iconHandle,
-            [&] { m_ecsRef->RemoveComponent<RigidBody2D>(entity); });
-    }
-
-    if (Tilemap2D* tm = m_ecsRef->GetComponent<Tilemap2D>(entity))
-    {
-        ImTextureID iconHandle = m_iconTilemap ? (ImTextureID)(intptr_t)m_iconTilemap->GetHandle() : 0;
-
-		// Open file picker (next frame) and mark dirty (this frame) when adding path
-        auto picker = [this, entity, tm, projectRoot](
-            const char*, const char* ext,
-            std::function<void(const std::string&)> cb)
+        case ComponentKind::Camera2D:
+            if (Camera2D* c = m_ecsRef->GetComponent<Camera2D>(entity))
             {
-                std::string assetsDir = projectRoot.empty()
-                    ? ""
-                    : (projectRoot / "assets").string();
+                menu.canPaste = std::holds_alternative<Camera2D>(m_clipboard);
+                ImTextureID iconHandle = m_iconCamera ? (ImTextureID)(intptr_t)m_iconCamera->GetHandle() : 0;
+                drawComponent("Camera2D", *c, iconHandle, menu, &InspectorPanel::beginComponentHeader);
 
-                const char* title = "Select File";
-                const char* filterName = "All Files (*.*)";
-                const char* filter = "*.*";
-
-                if (ext && std::strcmp(ext, ".json") == 0)
+                if (menu.copyRequested)
+                    m_clipboard = *c;
+                if (menu.resetRequested)
                 {
-                    title = "Select Tilemap";
-                    filterName = "JSON Files (*.json)";
-                    filter = "*.json";
+                    int w = 1280, h = 720;
+                    c->GetViewPortSize(w, h);
+                    *c = Camera2D();
+                    c->SetViewportSize(w, h);
+                    s_changed = true;
                 }
-                else if (ext && std::strcmp(ext, ".png") == 0)
+                if (menu.pasteRequested && menu.canPaste)
                 {
-                    title = "Select Tileset Texture";
-                    filterName = "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)";
-                    filter = "*.png;*.jpg;*.jpeg;*.bmp;*.tga";
+                    int w = 1280, h = 720;
+                    c->GetViewPortSize(w, h);
+                    *c = std::get<Camera2D>(m_clipboard);
+                    c->SetViewportSize(w, h);
+                    s_changed = true;
                 }
+                if (menu.removeRequested)
+                {
+                    m_ecsRef->RemoveComponent<Camera2D>(entity);
+                    s_changed = true;
+                }
+            }
+            break;
 
-                std::string picked = OpenNativeFileDialog(
-                    title, filterName, filter, assetsDir);
-
-                if (picked.empty())
-                    return;
-
-                Tilemap2D* cur = m_ecsRef->GetComponent<Tilemap2D>(entity);
-                if (cur != tm)
-                    return;
-
-                cb(picked);
-                s_changed = true;
-                cur->MarkRebuildNeeded();
-
-                if (m_ctxRef->scenePanelRef)
-                    m_ctxRef->scenePanelRef->MarkSceneAsDirty();
-        };
-
-        drawComponent("Tilemap2D", *tm, iconHandle,
-            [&] { m_ecsRef->RemoveComponent<Tilemap2D>(entity); }, picker);
-
-        // Fetch component again
-        tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
-
-        // Rebuild it if needed.
-        // IMPORTANT: do NOT bake/render tile layers here (inspector draw) — it breaks the scene FBO/renderer state.
-        // Recreate the component and let TilemapSystem2D::OnEntityAdded rebuild children.
-        if (tm && tm->NeedsRebuild() && !ImGui::IsAnyItemActive())
-        {
-            tm->ClearRebuildFlag();
-
-            // Copy settings needed to rebuild
-            const std::string mapPath = tm->GetSourceMapPath();
-            const std::vector<TilesetSource2D> tilesets = tm->GetTilesetSources();
-            const int tileW = tm->GetTileWidth();
-            const int tileH = tm->GetTileHeight();
-            const int collisionLayer = tm->collisionLayer;
-            const std::string collisionGids = tm->collisionGids;
-            const std::string pendingTex = tm->pendingTexturePath;
-            const int pendingGid = tm->pendingFirstgid;
-
-            if (!tilesets.empty() && !mapPath.empty())
+        case ComponentKind::Sprite2D:
+            if (Sprite2D* s = m_ecsRef->GetComponent<Sprite2D>(entity))
             {
-                Tilemap2D fresh(tileW, tileH);
+                menu.canPaste = std::holds_alternative<Sprite2D>(m_clipboard);
+                ImTextureID iconHandle = m_iconSprite ? (ImTextureID)(intptr_t)m_iconSprite->GetHandle() : 0;
 
-                bool tilesetsOk = true;
-                for (const auto& src : tilesets)
-                {
-                    const Texture* tex = m_contentLoaderRef->LoadTexture(src.texturePath);
-                    if (!tex)
+                std::string before = s->texture
+                    ? ToProjectRelative(m_contentLoaderRef->GetTexturePath(s->texture), projectRoot) : "";
+                s->texturePath = before;
+
+                auto picker = [this, entity, projectRoot](const char*, const char*,
+                    std::function<void(const std::string&)>)
                     {
-                        Debug::LogError("[Tilemap] Failed to load tileset: %s", src.texturePath.c_str());
-                        tilesetsOk = false;
-                        break;
-                    }
-                    fresh.AddTileset(tex, src.texturePath, src.firstgid);
-                }
+                        std::string assetsDir = projectRoot.empty() ? "" : (projectRoot / "assets").string();
+                        std::string picked = OpenNativeFileDialog("Select Texture", "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)", "*.png;*.jpg;*.jpeg;*.bmp;*.tga", assetsDir);
+                        if (picked.empty()) return;
 
-                if (tilesetsOk)
-                {
-                    fresh.LoadTilemap(mapPath);
-                    fresh.SetSourceMapPath(mapPath);
-
-                    if (!collisionGids.empty())
-                    {
-                        std::vector<int> tileIds;
-                        std::istringstream ss(collisionGids);
-                        std::string token;
-                        while (std::getline(ss, token, ','))
+                        Sprite2D* sp = m_ecsRef->GetComponent<Sprite2D>(entity);
+                        if (!sp) return;
+                        if (Texture* loaded = m_contentLoaderRef->LoadTexture(picked))
                         {
-                            try { tileIds.push_back(std::stoi(token)); }
-                            catch (...) {}
+                            sp->texture = loaded;
+                            s_changed = true;
+                            sp->texturePath = ToProjectRelative(picked, projectRoot);
+                            if (m_ctxRef->scenePanelRef) m_ctxRef->scenePanelRef->MarkSceneAsDirty();
                         }
-                        if (!tileIds.empty())
-                            fresh.GenerateCollisionData(collisionLayer, tileIds);
-                    }
+                    };
 
-                    fresh.collisionLayer = collisionLayer;
-                    fresh.collisionGids = collisionGids;
-                    fresh.pendingTexturePath = pendingTex;
-                    fresh.pendingFirstgid = pendingGid;
+                drawComponent("Sprite2D", *s, iconHandle, menu, &InspectorPanel::beginComponentHeader, picker);
+
+                s = m_ecsRef->GetComponent<Sprite2D>(entity);
+                if (s)
+                {
+                    if (menu.copyRequested)
+                        m_clipboard = *s;
+                    if (menu.resetRequested)
+                    {
+                        *s = Sprite2D();
+                        before.clear();
+                        s_changed = true;
+                    }
+                    if (menu.pasteRequested && menu.canPaste)
+                    {
+                        *s = std::get<Sprite2D>(m_clipboard);
+                        if (!s->texturePath.empty())
+                        {
+                            if (Texture* loaded = m_contentLoaderRef->LoadTexture(
+                                    ResolveProjectPath(s->texturePath, projectRoot).string()))
+                                s->texture = loaded;
+                        }
+                        before = s->texturePath;
+                        s_changed = true;
+                    }
+                }
+
+                if (menu.removeRequested)
+                {
+                    m_ecsRef->RemoveComponent<Sprite2D>(entity);
+                    s = nullptr;
+                    s_changed = true;
+                }
+
+                if (s)
+                {
+                    if (s->texturePath != before)
+                    {
+                        if (s->texturePath.empty())
+                        {
+                            s->texture = nullptr;
+                        }
+                        else
+                        {
+                            Texture* loaded = m_contentLoaderRef->LoadTexture(
+                                ResolveProjectPath(s->texturePath, projectRoot).string());
+                            if (loaded) s->texture = loaded;
+                            else        s->texturePath = before;
+                        }
+                    }
+                    s->hframes = std::max(s->hframes, 1);
+                    s->vframes = std::max(s->vframes, 1);
+                    s->frame = std::clamp(s->frame, 0, s->hframes * s->vframes - 1);
+                }
+            }
+            break;
+
+        case ComponentKind::RigidBody2D:
+            if (RigidBody2D* rb = m_ecsRef->GetComponent<RigidBody2D>(entity))
+            {
+                menu.canPaste = std::holds_alternative<RigidBody2DClipboard>(m_clipboard);
+                ImTextureID iconHandle = m_iconRigidbody ? (ImTextureID)(intptr_t)m_iconRigidbody->GetHandle() : 0;
+                drawComponent("RigidBody2D", *rb, iconHandle, menu, &InspectorPanel::beginComponentHeader);
+
+                if (menu.copyRequested)
+                {
+                    RigidBody2DClipboard clip;
+                    clip.centerOffset = rb->centerOffset;
+                    clip.shape = rb->GetShape();
+                    clip.radius = rb->GetRadius();
+                    clip.fullWidth = rb->GetFullWidth();
+                    clip.fullHeight = rb->GetFullHeight();
+                    clip.bodyType = rb->GetBodyType();
+                    clip.isSensor = rb->IsSensor();
+                    clip.applyGravity = rb->ApplyGravity();
+                    clip.density = rb->GetDensity();
+                    clip.restitution = rb->GetRestitution();
+                    clip.friction = rb->GetFriction();
+                    clip.lockRotation = rb->LockRotation();
+                    clip.linearDamping = rb->GetLinearDamping();
+                    clip.angularDamping = rb->GetAngularDamping();
+                    clip.collisionLayer = rb->GetCollisionLayerRaw();
+                    clip.collisionMask = rb->GetCollisionMaskRaw();
+                    m_clipboard = clip;
+                }
+                if (menu.resetRequested)
+                {
+                    rb->centerOffset = Vector2::ZERO;
+                    if (rb->GetShape() == Shape2D::CIRCLE)
+                        rb->SetRadius(PHYSICS_PPM);
+                    else
+                        rb->SetDimensions(PHYSICS_PPM, PHYSICS_PPM);
+                    rb->SetBodyType(RigidBodyType2D::Dynamic);
+                    rb->SetSensor(false);
+                    rb->SetApplyGravity(true);
+                    rb->SetDensity(1.0f);
+                    rb->SetRestitution(0.2f);
+                    rb->SetFriction(0.5f);
+                    rb->SetLockRotation(false);
+                    rb->SetLinearDamping(0.0f);
+                    rb->SetAngularDamping(0.0f);
+                    rb->SetCollisionLayerRaw(1);
+                    rb->SetCollisionMaskRaw(1);
+                    s_changed = true;
+                }
+                if (menu.pasteRequested && menu.canPaste)
+                {
+                    const auto& clip = std::get<RigidBody2DClipboard>(m_clipboard);
+                    if (rb->GetShape() != clip.shape)
+                    {
+                        RigidBody2D fresh = (clip.shape == Shape2D::CIRCLE)
+                            ? RigidBody2D(clip.centerOffset, clip.radius, clip.bodyType, clip.isSensor,
+                                clip.density, clip.restitution, clip.friction, clip.lockRotation,
+                                clip.linearDamping, clip.angularDamping)
+                            : RigidBody2D(clip.centerOffset, clip.fullWidth, clip.fullHeight, clip.bodyType, clip.isSensor,
+                                clip.density, clip.restitution, clip.friction, clip.lockRotation,
+                                clip.linearDamping, clip.angularDamping);
+                        fresh.SetApplyGravity(clip.applyGravity);
+                        fresh.SetCollisionLayerRaw(clip.collisionLayer);
+                        fresh.SetCollisionMaskRaw(clip.collisionMask);
+                        m_ecsRef->RemoveComponent<RigidBody2D>(entity);
+                        m_ecsRef->AddComponent<RigidBody2D>(entity, std::move(fresh));
+                    }
+                    else
+                    {
+                        rb->centerOffset = clip.centerOffset;
+                        if (clip.shape == Shape2D::CIRCLE)
+                            rb->SetRadius(clip.radius);
+                        else
+                            rb->SetDimensions(clip.fullWidth, clip.fullHeight);
+                        rb->SetBodyType(clip.bodyType);
+                        rb->SetSensor(clip.isSensor);
+                        rb->SetApplyGravity(clip.applyGravity);
+                        rb->SetDensity(clip.density);
+                        rb->SetRestitution(clip.restitution);
+                        rb->SetFriction(clip.friction);
+                        rb->SetLockRotation(clip.lockRotation);
+                        rb->SetLinearDamping(clip.linearDamping);
+                        rb->SetAngularDamping(clip.angularDamping);
+                        rb->SetCollisionLayerRaw(clip.collisionLayer);
+                        rb->SetCollisionMaskRaw(clip.collisionMask);
+                    }
+                    s_changed = true;
+                }
+                if (menu.removeRequested)
+                {
+                    m_ecsRef->RemoveComponent<RigidBody2D>(entity);
+                    s_changed = true;
+                }
+            }
+            break;
+
+        case ComponentKind::Tilemap2D:
+            if (Tilemap2D* tm = m_ecsRef->GetComponent<Tilemap2D>(entity))
+            {
+                menu.canPaste = std::holds_alternative<Tilemap2DClipboard>(m_clipboard);
+                ImTextureID iconHandle = m_iconTilemap ? (ImTextureID)(intptr_t)m_iconTilemap->GetHandle() : 0;
+
+                // Open file picker (next frame) and mark dirty (this frame) when adding path
+                auto picker = [this, entity, tm, projectRoot](
+                    const char*, const char* ext,
+                    std::function<void(const std::string&)> cb)
+                    {
+                        std::string assetsDir = projectRoot.empty()
+                            ? ""
+                            : (projectRoot / "assets").string();
+
+                        const char* title = "Select File";
+                        const char* filterName = "All Files (*.*)";
+                        const char* filter = "*.*";
+
+                        if (ext && std::strcmp(ext, ".json") == 0)
+                        {
+                            title = "Select Tilemap";
+                            filterName = "JSON Files (*.json)";
+                            filter = "*.json";
+                        }
+                        else if (ext && std::strcmp(ext, ".png") == 0)
+                        {
+                            title = "Select Tileset Texture";
+                            filterName = "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)";
+                            filter = "*.png;*.jpg;*.jpeg;*.bmp;*.tga";
+                        }
+
+                        std::string picked = OpenNativeFileDialog(
+                            title, filterName, filter, assetsDir);
+
+                        if (picked.empty())
+                            return;
+
+                        Tilemap2D* cur = m_ecsRef->GetComponent<Tilemap2D>(entity);
+                        if (cur != tm)
+                            return;
+
+                        cb(picked);
+                        s_changed = true;
+                        cur->MarkRebuildNeeded();
+
+                        if (m_ctxRef->scenePanelRef)
+                            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+                    };
+
+                drawComponent("Tilemap2D", *tm, iconHandle, menu, &InspectorPanel::beginComponentHeader, picker);
+
+                // Fetch component again
+                tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
+
+                if (menu.copyRequested && tm)
+                {
+                    Tilemap2DClipboard clip;
+                    clip.sourceMapPath = tm->GetSourceMapPath();
+                    clip.tilesetSources = tm->GetTilesetSources();
+                    clip.tileW = tm->GetTileWidth();
+                    clip.tileH = tm->GetTileHeight();
+                    clip.collisionLayer = tm->collisionLayer;
+                    clip.collisionGids = tm->collisionGids;
+                    clip.pendingTexturePath = tm->pendingTexturePath;
+                    clip.pendingFirstgid = tm->pendingFirstgid;
+                    m_clipboard = std::move(clip);
+                }
+
+                if (menu.resetRequested)
+                {
+                    m_ecsRef->RemoveComponent<Tilemap2D>(entity);
+                    m_ecsRef->AddComponent<Tilemap2D>(entity, Tilemap2D());
+                    tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
+                    s_changed = true;
+                }
+
+                if (menu.pasteRequested && menu.canPaste)
+                {
+                    const auto& clip = std::get<Tilemap2DClipboard>(m_clipboard);
+                    Tilemap2D fresh(clip.tileW, clip.tileH);
+                    fresh.SetSourceMapPath(clip.sourceMapPath);
+                    for (const auto& src : clip.tilesetSources)
+                        fresh.AddTilesetSourceRecord(src.texturePath, src.firstgid);
+                    fresh.collisionLayer = clip.collisionLayer;
+                    fresh.collisionGids = clip.collisionGids;
+                    fresh.pendingTexturePath = clip.pendingTexturePath;
+                    fresh.pendingFirstgid = clip.pendingFirstgid;
+                    if (!clip.tilesetSources.empty() && !clip.sourceMapPath.empty())
+                        fresh.MarkRebuildNeeded();
 
                     m_ecsRef->RemoveComponent<Tilemap2D>(entity);
                     m_ecsRef->AddComponent<Tilemap2D>(entity, std::move(fresh));
+                    tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
+                    s_changed = true;
+                }
+
+                if (menu.removeRequested)
+                {
+                    m_ecsRef->RemoveComponent<Tilemap2D>(entity);
+                    tm = nullptr;
+                    s_changed = true;
+                }
+
+                // Rebuild it if needed.
+                // IMPORTANT: do NOT bake/render tile layers here (inspector draw) — it breaks the scene FBO/renderer state.
+                // Recreate the component and let TilemapSystem2D::OnEntityAdded rebuild children.
+                if (tm && tm->NeedsRebuild() && !ImGui::IsAnyItemActive())
+                {
+                    tm->ClearRebuildFlag();
+
+                    // Copy settings needed to rebuild
+                    const std::string mapPath = tm->GetSourceMapPath();
+                    const std::vector<TilesetSource2D> tilesets = tm->GetTilesetSources();
+                    const int tileW = tm->GetTileWidth();
+                    const int tileH = tm->GetTileHeight();
+                    const int collisionLayer = tm->collisionLayer;
+                    const std::string collisionGids = tm->collisionGids;
+                    const std::string pendingTex = tm->pendingTexturePath;
+                    const int pendingGid = tm->pendingFirstgid;
+
+                    if (!tilesets.empty() && !mapPath.empty())
+                    {
+                        Tilemap2D fresh(tileW, tileH);
+
+                        bool tilesetsOk = true;
+                        for (const auto& src : tilesets)
+                        {
+                            const Texture* tex = m_contentLoaderRef->LoadTexture(src.texturePath);
+                            if (!tex)
+                            {
+                                Debug::LogError("[Tilemap] Failed to load tileset: %s", src.texturePath.c_str());
+                                tilesetsOk = false;
+                                break;
+                            }
+                            fresh.AddTileset(tex, src.texturePath, src.firstgid);
+                        }
+
+                        if (tilesetsOk)
+                        {
+                            if (const Json* mapJson = m_contentLoaderRef->LoadJson(mapPath, true))
+                                fresh.LoadTilemap(*mapJson, mapPath);
+                            fresh.SetSourceMapPath(mapPath);
+
+                            if (!collisionGids.empty())
+                            {
+                                std::vector<int> tileIds;
+                                std::istringstream ss(collisionGids);
+                                std::string token;
+                                while (std::getline(ss, token, ','))
+                                {
+                                    try { tileIds.push_back(std::stoi(token)); }
+                                    catch (...) {}
+                                }
+                                if (!tileIds.empty())
+                                    fresh.GenerateCollisionData(collisionLayer, tileIds);
+                            }
+
+                            fresh.collisionLayer = collisionLayer;
+                            fresh.collisionGids = collisionGids;
+                            fresh.pendingTexturePath = pendingTex;
+                            fresh.pendingFirstgid = pendingGid;
+
+                            m_ecsRef->RemoveComponent<Tilemap2D>(entity);
+                            m_ecsRef->AddComponent<Tilemap2D>(entity, std::move(fresh));
+                        }
+                    }
                 }
             }
+            break;
+
+        case ComponentKind::BehaviorScript:
+            if (BehaviorScript* bs = m_ecsRef->GetComponent<BehaviorScript>(entity))
+            {
+                menu.canPaste = std::holds_alternative<BehaviorScriptClipboard>(m_clipboard);
+                drawBehaviorScript(*bs, menu);
+            }
+            break;
+        }
+
+        if (menu.moveUpRequested && i > 0)
+        {
+            moveIndex = static_cast<int>(i);
+            moveDelta = -1;
+        }
+        else if (menu.moveDownRequested && i + 1 < componentOrder.size())
+        {
+            moveIndex = static_cast<int>(i);
+            moveDelta = 1;
         }
     }
 
-    if (BehaviorScript* bs = m_ecsRef->GetComponent<BehaviorScript>(entity))
-        drawBehaviorScript(*bs);
+    if (moveIndex >= 0)
+    {
+        int target = moveIndex + moveDelta;
+        if (target >= 0 && target < static_cast<int>(componentOrder.size()))
+            std::swap(componentOrder[moveIndex], componentOrder[target]);
+    }
 
     ImGui::Spacing();
     drawAddComponentMenu();
@@ -592,181 +904,216 @@ void InspectorPanel::drawAddComponentMenu()
     }
 }
 
-void InspectorPanel::drawBehaviorScript(BehaviorScript& bs)
+void InspectorPanel::drawBehaviorScript(BehaviorScript& bs, ComponentMenuState& menu)
 {
-    bool removeRequested = false;
     ImTextureID iconHandle = m_iconScript ? (ImTextureID)(intptr_t)m_iconScript->GetHandle() : 0;
-    if (!BeginComponent("BehaviorScript", &removeRequested, iconHandle)) return;
-
-    if (bs.scriptPath.empty())
+    if (beginComponentHeader("BehaviorScript", menu, iconHandle))
     {
-        static char s_dirBuf[512] = {};
-        static char s_classNameBuf[128] = {};
-        static bool s_dirInitialized = false;
-
-        // Pre fill the directory with the project's scripts folder on first use
-        if (!s_dirInitialized)
+        if (bs.scriptPath.empty())
         {
-            ProjectManager* pm = Services::Fetch<ProjectManager>();
-            if (pm && pm->HasProject())
-            {
-                std::string scriptsDir = pm->Current().scripts.string();
-                std::strncpy(s_dirBuf, scriptsDir.c_str(), sizeof(s_dirBuf) - 1);
-                s_dirBuf[sizeof(s_dirBuf) - 1] = '\0';
-            }
-            s_dirInitialized = true;
-        }
+            static char s_dirBuf[512] = {};
+            static char s_classNameBuf[128] = {};
+            static bool s_dirInitialized = false;
 
-        static std::vector<std::filesystem::path> s_scripts;
-        static char s_scriptFilter[64] = {};
-
-        if (ImGui::Button("Select Existing Script...", ImVec2(-1.0f, 0.0f)))
-        {
-            s_scripts.clear();
-            s_scriptFilter[0] = '\0';
-            ProjectManager* pm = Services::Fetch<ProjectManager>();
-            if (pm && pm->HasProject())
+            // Pre fill the directory with the project's scripts folder on first use
+            if (!s_dirInitialized)
             {
-                std::error_code ec;
-                std::filesystem::recursive_directory_iterator it(pm->Current().scripts, ec), end;
-                for (; !ec && it != end; it.increment(ec))
-                    if (it->is_regular_file(ec) && it->path().extension() == ".hpp")
-                        s_scripts.push_back(it->path());
-                std::sort(s_scripts.begin(), s_scripts.end());
-            }
-            ImGui::OpenPopup("##PickScript");
-        }
-
-        if (ImGui::BeginPopup("##PickScript"))
-        {
-            ImGui::SetNextItemWidth(260.0f);
-            ImGui::InputTextWithHint("##scriptFilter", "Search...", s_scriptFilter, sizeof(s_scriptFilter));
-            ImGui::Separator();
-            ImGui::BeginChild("##scriptList", ImVec2(260.0f, 200.0f));
-            for (const auto& p : s_scripts)
-            {
-                std::string name = p.stem().string();
-                if (s_scriptFilter[0] && name.find(s_scriptFilter) == std::string::npos) continue;
-                if (ImGui::Selectable(name.c_str()))
+                ProjectManager* pm = Services::Fetch<ProjectManager>();
+                if (pm && pm->HasProject())
                 {
-                    ProjectManager* pm = Services::Fetch<ProjectManager>();
-                    std::filesystem::path noExt = p;
-                    noExt.replace_extension();
-                    bs.scriptPath = ToProjectRelative(noExt, pm ? pm->Current().root : std::filesystem::path());
-                    bs.behaviorName = name;
-                    if (m_ctxRef->scenePanelRef)
-                        m_ctxRef->scenePanelRef->RequestScriptBuild();
-                    ImGui::CloseCurrentPopup();
+                    std::string scriptsDir = pm->Current().scripts.string();
+                    std::strncpy(s_dirBuf, scriptsDir.c_str(), sizeof(s_dirBuf) - 1);
+                    s_dirBuf[sizeof(s_dirBuf) - 1] = '\0';
+                }
+                s_dirInitialized = true;
+            }
+
+            static std::vector<std::filesystem::path> s_scripts;
+            static char s_scriptFilter[64] = {};
+
+            if (ImGui::Button("Select Existing Script...", ImVec2(-1.0f, 0.0f)))
+            {
+                s_scripts.clear();
+                s_scriptFilter[0] = '\0';
+                ProjectManager* pm = Services::Fetch<ProjectManager>();
+                if (pm && pm->HasProject())
+                {
+                    std::error_code ec;
+                    std::filesystem::recursive_directory_iterator it(pm->Current().scripts, ec), end;
+                    for (; !ec && it != end; it.increment(ec))
+                        if (it->is_regular_file(ec) && it->path().extension() == ".hpp")
+                            s_scripts.push_back(it->path());
+                    std::sort(s_scripts.begin(), s_scripts.end());
+                }
+                ImGui::OpenPopup("##PickScript");
+            }
+
+            if (ImGui::BeginPopup("##PickScript"))
+            {
+                ImGui::SetNextItemWidth(260.0f);
+                ImGui::InputTextWithHint("##scriptFilter", "Search...", s_scriptFilter, sizeof(s_scriptFilter));
+                ImGui::Separator();
+                ImGui::BeginChild("##scriptList", ImVec2(260.0f, 200.0f));
+                for (const auto& p : s_scripts)
+                {
+                    std::string name = p.stem().string();
+                    if (s_scriptFilter[0] && name.find(s_scriptFilter) == std::string::npos) continue;
+                    if (ImGui::Selectable(name.c_str()))
+                    {
+                        ProjectManager* pm = Services::Fetch<ProjectManager>();
+                        std::filesystem::path noExt = p;
+                        noExt.replace_extension();
+                        bs.scriptPath = ToProjectRelative(noExt, pm ? pm->Current().root : std::filesystem::path());
+                        bs.behaviorName = name;
+                        if (m_ctxRef->scenePanelRef)
+                            m_ctxRef->scenePanelRef->RequestScriptBuild();
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndPopup();
+            }
+
+            BeginPropertyTable();
+
+            // Directory row
+            NextRow();
+            ImGui::PushID("scriptdir");
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Directory");
+            ImGui::TableSetColumnIndex(1);
+            float btnH = ImGui::GetFrameHeight();
+            ImGui::SetNextItemWidth(-btnH - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::InputText("##dir", s_dirBuf, sizeof(s_dirBuf));
+            ImGui::SameLine();
+            if (ImGui::Button("...##dir", ImVec2(btnH, btnH)))
+            {
+                ProjectManager* pm = Services::Fetch<ProjectManager>();
+                std::string startPath;
+                if (s_dirBuf[0] != '\0' && std::filesystem::is_directory(s_dirBuf))
+                    startPath = s_dirBuf;
+                else if (pm && pm->HasProject())
+                    startPath = pm->Current().scripts.string();
+
+                std::string chosen = OpenNativeFolderDialog("Select Script Directory", startPath);
+                if (!chosen.empty())
+                {
+                    std::strncpy(s_dirBuf, chosen.c_str(), sizeof(s_dirBuf) - 1);
+                    s_dirBuf[sizeof(s_dirBuf) - 1] = '\0';
                 }
             }
-            ImGui::EndChild();
-            ImGui::EndPopup();
-        }
+            ImGui::PopID();
 
-        BeginPropertyTable();
+            // Class name row
+            NextRow();
+            ImGui::PushID("scriptname");
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Class Name");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##name", s_classNameBuf, sizeof(s_classNameBuf));
+            ImGui::PopID();
 
-        // Directory row
-        NextRow();
-        ImGui::PushID("scriptdir");
-        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Directory");
-        ImGui::TableSetColumnIndex(1);
-        float btnH = ImGui::GetFrameHeight();
-        ImGui::SetNextItemWidth(-btnH - ImGui::GetStyle().ItemSpacing.x);
-        ImGui::InputText("##dir", s_dirBuf, sizeof(s_dirBuf));
-        ImGui::SameLine();
-        if (ImGui::Button("...##dir", ImVec2(btnH, btnH)))
-        {
-            ProjectManager* pm = Services::Fetch<ProjectManager>();
-            std::string startPath;
-            if (s_dirBuf[0] != '\0' && std::filesystem::is_directory(s_dirBuf))
-                startPath = s_dirBuf;
-            else if (pm && pm->HasProject())
-                startPath = pm->Current().scripts.string();
-
-            std::string chosen = OpenNativeFolderDialog("Select Script Directory", startPath);
-            if (!chosen.empty())
+            // Full path preview
+            if (s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0')
             {
-                std::strncpy(s_dirBuf, chosen.c_str(), sizeof(s_dirBuf) - 1);
-                s_dirBuf[sizeof(s_dirBuf) - 1] = '\0';
+                char previewBuf[640];
+                std::snprintf(previewBuf, sizeof(previewBuf), "%s/%s", s_dirBuf, s_classNameBuf);
+                NextRow(); FieldReadOnly("Full Path", previewBuf);
+            }
+
+            EndPropertyTable();
+
+            ImGui::TextDisabled("Class name only, no extension");
+
+            bool canCreate = s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0';
+            if (!canCreate) ImGui::BeginDisabled();
+
+            if (ImGui::Button("Create & Bind", ImVec2(-1.0f, 0.0f)))
+            {
+                std::string fullPath = std::string(s_dirBuf) + "/" + std::string(s_classNameBuf);
+                std::string className = std::string(s_classNameBuf);
+
+                generateBehaviorStub(fullPath, className);
+
+                bs.scriptPath = fullPath;
+                bs.behaviorName = className;
+                s_changed = true;
+                if (m_ctxRef->scenePanelRef)
+                    m_ctxRef->scenePanelRef->RequestScriptBuild();
+                s_classNameBuf[0] = '\0';
+                // Keep s_dirBuf so the next script uses the same folder
+            }
+
+            if (!canCreate) ImGui::EndDisabled();
+        }
+        else
+        {
+            // Script bound
+            BeginPropertyTable();
+            NextRow(); FieldReadOnly("Name", bs.behaviorName.c_str());
+            NextRow(); FieldReadOnly("Path", (bs.scriptPath + ".hpp").c_str());
+            EndPropertyTable();
+
+            if (ImGui::Button("Clear", ImVec2(-1.0f, 0.0f)))
+            {
+                bs.scriptPath.clear();
+                bs.behaviorName.clear();
+                s_changed = true;
+                if (m_ctxRef->scenePanelRef)
+                    m_ctxRef->scenePanelRef->RequestScriptBuild();
             }
         }
-        ImGui::PopID();
 
-        // Class name row
-        NextRow();
-        ImGui::PushID("scriptname");
-        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Class Name");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputText("##name", s_classNameBuf, sizeof(s_classNameBuf));
-        ImGui::PopID();
-
-        // Full path preview
-        if (s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0')
+        if (bs.instance)
         {
-            char previewBuf[640];
-            std::snprintf(previewBuf, sizeof(previewBuf), "%s/%s", s_dirBuf, s_classNameBuf);
-            NextRow(); FieldReadOnly("Full Path", previewBuf);
+            ImGui::Separator();
+            EditorFields visitor;
+            bs.instance->ReflectFields(visitor);
         }
 
-        EndPropertyTable();
-
-        ImGui::TextDisabled("Class name only, no extension");
-
-        bool canCreate = s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0';
-        if (!canCreate) ImGui::BeginDisabled();
-
-        if (ImGui::Button("Create & Bind", ImVec2(-1.0f, 0.0f)))
-        {
-            std::string fullPath = std::string(s_dirBuf) + "/" + std::string(s_classNameBuf);
-            std::string className = std::string(s_classNameBuf);
-
-            generateBehaviorStub(fullPath, className);
-
-            bs.scriptPath = fullPath;
-            bs.behaviorName = className;
-            s_changed = true;
-            if (m_ctxRef->scenePanelRef)
-                m_ctxRef->scenePanelRef->RequestScriptBuild();
-            s_classNameBuf[0] = '\0';
-            // Keep s_dirBuf so the next script uses the same folder
-        }
-
-        if (!canCreate) ImGui::EndDisabled();
-    }
-    else
-    {
-        // Script bound
-        BeginPropertyTable();
-        NextRow(); FieldReadOnly("Name", bs.behaviorName.c_str());
-        NextRow(); FieldReadOnly("Path", (bs.scriptPath + ".hpp").c_str());
-        EndPropertyTable();
-
-        if (ImGui::Button("Clear", ImVec2(-1.0f, 0.0f)))
-        {
-            bs.scriptPath.clear();
-            bs.behaviorName.clear();
-            s_changed = true;
-            if (m_ctxRef->scenePanelRef)
-                m_ctxRef->scenePanelRef->RequestScriptBuild();
-        }
+        EndComponent();
     }
 
-    if (bs.instance)
-    {
-        ImGui::Separator();
-        EditorFields visitor;
-        bs.instance->ReflectFields(visitor);
-    }
+    if (menu.copyRequested)
+        m_clipboard = BehaviorScriptClipboard{ bs.scriptPath, bs.behaviorName };
 
-    EndComponent();
-
-    if (removeRequested)
+    if (menu.resetRequested)
     {
-        if (removeRequested)
-        m_ecsRef->RemoveComponent<BehaviorScript>(static_cast<EntityID>(m_ctxRef->selectedEntity));
+        bs.scriptPath.clear();
+        bs.behaviorName.clear();
+        bs.instance.reset();
+        bs.started = false;
+        s_changed = true;
         if (m_ctxRef->scenePanelRef)
+        {
             m_ctxRef->scenePanelRef->RequestScriptBuild();
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        }
+    }
+
+    if (menu.pasteRequested && menu.canPaste)
+    {
+        const auto& clip = std::get<BehaviorScriptClipboard>(m_clipboard);
+        bs.scriptPath = clip.scriptPath;
+        bs.behaviorName = clip.behaviorName;
+        bs.instance.reset();
+        bs.started = false;
+        s_changed = true;
+        if (m_ctxRef->scenePanelRef)
+        {
+            m_ctxRef->scenePanelRef->RequestScriptBuild();
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        }
+    }
+
+    if (menu.removeRequested)
+    {
+        m_ecsRef->RemoveComponent<BehaviorScript>(static_cast<EntityID>(m_ctxRef->selectedEntity));
+        s_changed = true;
+        if (m_ctxRef->scenePanelRef)
+        {
+            m_ctxRef->scenePanelRef->RequestScriptBuild();
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        }
     }
 }
 
