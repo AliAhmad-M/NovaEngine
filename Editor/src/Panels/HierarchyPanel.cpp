@@ -1,6 +1,11 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <Editor/Panels/HierarchyPanel.h>
 #include <Editor/Theme.h>
+#include <Editor/EditorIcons.h>
+#include <Core/Components.h>
+#include <Graphics/Components.h>
+#include <Physics/Components.h>
+#include <World/Components.h>
 #include <Editor/Panels/ScenePanel.h>
 #include <Editor/Scene/Scene.h>
 #include <Core/Services.h>
@@ -19,6 +24,19 @@ using namespace Nova::Editor;
 
 // (entity id, parent id), in list order
 using HierarchyState = std::vector<std::pair<EntityID, EntityID>>;
+
+// Picks a Font Awesome icon that reflects what the entity is
+static const char* entityIcon(EntityID id)
+{
+    ECS* ecs = Services::Fetch<ECS>();
+    if (!ecs) return ICON_FA_CUBE;
+    if (ecs->HasComponent<Camera2D>(id))       return ICON_FA_VIDEO;
+    if (ecs->HasComponent<Tilemap2D>(id))      return ICON_FA_TABLE_CELLS;
+    if (ecs->HasComponent<Sprite2D>(id))       return ICON_FA_IMAGE;
+    if (ecs->HasComponent<RigidBody2D>(id))    return ICON_FA_MAGNET;
+    if (ecs->HasComponent<BehaviorScript>(id)) return ICON_FA_FILE_CODE;
+    return ICON_FA_CUBE;
+}
 
 static HierarchyState captureHierarchy(Scene* scene)
 {
@@ -89,46 +107,6 @@ static std::string uniqueCopyName(Scene* scene, const std::string& original)
     }
 }
 
-// Renders the 24x24 isometric cube SVG via ImDrawList
-static void drawEntityIcon(ImDrawList* dl, ImVec2 origin, float size, ImU32 color)
-{
-    const float scale = size / 24.0f;
-    const float thickness = 2.0f * scale;
-    auto pt = [&](float x, float y) -> ImVec2
-        {
-            return ImVec2(origin.x + x * scale, origin.y + y * scale);
-        };
-
-    // Outer rounded hexagon
-    dl->PathLineTo(pt(11.0f, 2.57735f));
-    dl->PathBezierCubicCurveTo(pt(11.6188f, 2.22008f), pt(12.3812f, 2.22008f), pt(13.0f, 2.57735f));
-    dl->PathLineTo(pt(19.6603f, 6.42265f));
-    dl->PathBezierCubicCurveTo(pt(20.2791f, 6.77992f), pt(20.6603f, 7.44017f), pt(20.6603f, 8.1547f));
-    dl->PathLineTo(pt(20.6603f, 15.8453f));
-    dl->PathBezierCubicCurveTo(pt(20.6603f, 16.5598f), pt(20.2791f, 17.2201f), pt(19.6603f, 17.5774f));
-    dl->PathLineTo(pt(13.0f, 21.4226f));
-    dl->PathBezierCubicCurveTo(pt(12.3812f, 21.7799f), pt(11.6188f, 21.7799f), pt(11.0f, 21.4226f));
-    dl->PathLineTo(pt(4.33975f, 17.5774f));
-    dl->PathBezierCubicCurveTo(pt(3.72094f, 17.2201f), pt(3.33975f, 16.5598f), pt(3.33975f, 15.8453f));
-    dl->PathLineTo(pt(3.33975f, 8.1547f));
-    dl->PathBezierCubicCurveTo(pt(3.33975f, 7.44017f), pt(3.72094f, 6.77992f), pt(4.33975f, 6.42265f));
-    dl->PathStroke(color, ImDrawFlags_Closed, thickness);
-
-    // Inner cube edges
-    const ImVec2 topEdges[3] = {
-        pt(20.3873f, 7.1575f),
-        pt(11.9999f, 12.0f),
-        pt(3.60913f, 7.14978f)
-    };
-    dl->AddPolyline(topEdges, 3, color, ImDrawFlags_None, thickness);
-    dl->AddLine(pt(12.0f, 12.0f), pt(12.0f, 21.0f), color, thickness);
-
-    // Round caps for the center junction and bottom endpoint
-    const float capRadius = thickness * 0.5f;
-    dl->AddCircleFilled(pt(12.0f, 12.0f), capRadius, color);
-    dl->AddCircleFilled(pt(12.0f, 21.0f), capRadius, color);
-}
-
 class EntityCommand : public ICommand
 {
 public:
@@ -194,7 +172,7 @@ void HierarchyPanel::drawSearchBar()
     ImGui::PushStyleColor(ImGuiCol_TextDisabled, Theme::TextDim());
 
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##search", "Search scene...",
+    ImGui::InputTextWithHint("##search", ICON_FA_MAGNIFYING_GLASS "  Search scene...",
         m_searchBuffer, sizeof(m_searchBuffer));
 
     ImGui::PopStyleColor(4);
@@ -203,7 +181,7 @@ void HierarchyPanel::drawSearchBar()
 
 void HierarchyPanel::Draw()
 {
-    ImGui::Begin("Hierarchy");
+    ImGui::Begin(NOVA_WIN_HIERARCHY);
 
     syncSelection();
 
@@ -472,7 +450,7 @@ void HierarchyPanel::drawCreateButton()
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::Text());
 
-    if (ImGui::Button("+  Add Entity", ImVec2(-1.0f, 28.0f)))
+    if (ImGui::Button(ICON_FA_PLUS "  Add Entity", ImVec2(-1.0f, 28.0f)))
         createEntity(NO_PARENT);
 
     ImGui::PopStyleColor(4);
@@ -694,9 +672,11 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
     float cy = (rowMin.y + rowMax.y) * 0.5f;
     float x = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
 
-    ImU32 tint = selected ? IM_COL32(255, 255, 255, 255)
-        : IM_COL32(170, 170, 175, 255);
-    drawEntityIcon(dl, ImVec2(x, cy - iconSize * 0.5f), iconSize, tint);
+    ImU32 tint = selected ? Theme::U32(Theme::AccentHover())
+        : IM_COL32(150, 150, 160, 255);
+    const char* icon = entityIcon(node.id);
+    const ImVec2 iconTextSize = ImGui::CalcTextSize(icon);
+    dl->AddText(ImVec2(x + (iconSize - iconTextSize.x) * 0.5f, cy - iconTextSize.y * 0.5f), tint, icon);
     x += iconSize + iconGap;
 
     if (m_renamingEntity == static_cast<int>(node.id))

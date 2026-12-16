@@ -44,13 +44,27 @@ namespace Nova::Editor::Theme
     inline ImVec4 BorderStrong() { return Rgb(82, 82, 82); }
 
     /** @brief Returns the primary accent color. */
-    inline ImVec4 Accent()       { return Rgb(170, 168, 164); }
+    inline ImVec4 Accent()       { return Rgb(66, 133, 244); }
     /** @brief Returns the hover accent color. */
-    inline ImVec4 AccentHover()  { return Rgb(200, 198, 194); }
+    inline ImVec4 AccentHover()  { return Rgb(92, 152, 250); }
     /** @brief Returns the active accent color. */
-    inline ImVec4 AccentActive() { return Rgb(132, 130, 126); }
+    inline ImVec4 AccentActive() { return Rgb(48, 110, 215); }
     /** @brief Returns a translucent soft accent color. */
-    inline ImVec4 AccentSoft()   { return Rgb(255, 255, 255, 0.10f); }
+    inline ImVec4 AccentSoft()   { return Rgb(66, 133, 244, 0.22f); }
+    /** @brief Returns the text color used on top of accent fills. */
+    inline ImVec4 OnAccent()     { return Rgb(255, 255, 255); }
+
+    /** @brief Returns the success color (play / build). */
+    inline ImVec4 Success()       { return Rgb(56, 158, 92); }
+    /** @brief Returns the hover success color. */
+    inline ImVec4 SuccessHover()  { return Rgb(72, 180, 108); }
+    /** @brief Returns the active success color. */
+    inline ImVec4 SuccessActive() { return Rgb(44, 136, 78); }
+
+    /** @brief Log level colors. */
+    inline ImVec4 InfoColor()  { return Rgb(110, 170, 255); }
+    inline ImVec4 WarnColor()  { return Rgb(240, 190, 80); }
+    inline ImVec4 ErrorColor() { return Rgb(240, 100, 100); }
 
     /** @brief Returns the default danger color. */
     inline ImVec4 Danger()       { return Rgb(196, 96, 88); }
@@ -72,18 +86,18 @@ namespace Nova::Editor::Theme
         ImGuiStyle& style = ImGui::GetStyle();
 
         // Rounding - boxy, utilitarian (Unreal/tool feel)
-        style.WindowRounding    = 2.0f;
-        style.ChildRounding     = 2.0f;
-        style.FrameRounding     = 2.0f;
-        style.PopupRounding     = 3.0f;
-        style.GrabRounding      = 2.0f;
-        style.ScrollbarRounding = 4.0f;
-        style.TabRounding       = 2.0f;
+        style.WindowRounding    = 4.0f;
+        style.ChildRounding     = 4.0f;
+        style.FrameRounding     = 4.0f;
+        style.PopupRounding     = 6.0f;
+        style.GrabRounding      = 4.0f;
+        style.ScrollbarRounding = 6.0f;
+        style.TabRounding       = 4.0f;
 
         // Sizing - tighter, denser layout
         style.WindowPadding    = ImVec2(8.0f, 8.0f);
-        style.FramePadding     = ImVec2(6.0f, 4.0f);
-        style.ItemSpacing      = ImVec2(6.0f, 4.0f);
+        style.FramePadding     = ImVec2(8.0f, 5.0f);
+        style.ItemSpacing      = ImVec2(8.0f, 5.0f);
         style.ItemInnerSpacing = ImVec2(5.0f, 3.0f);
         style.IndentSpacing    = 16.0f;
         style.ScrollbarSize    = 13.0f;
@@ -93,8 +107,8 @@ namespace Nova::Editor::Theme
         style.WindowBorderSize = 1.0f;
         style.ChildBorderSize  = 1.0f;
         style.PopupBorderSize  = 1.0f;
-        style.FrameBorderSize  = 1.0f;
-        style.TabBorderSize    = 1.0f;
+        style.FrameBorderSize  = 0.0f;
+        style.TabBorderSize    = 0.0f;
 
         style.WindowMenuButtonPosition = ImGuiDir_None;
         style.WindowTitleAlign         = ImVec2(0.0f, 0.5f);
@@ -135,9 +149,9 @@ namespace Nova::Editor::Theme
         c[ImGuiCol_ScrollbarGrabActive]  = Rgb(130, 130, 130);
 
         // Accent controls (muted, no strong color)
-        c[ImGuiCol_CheckMark]        = Rgb(215, 212, 206);
-        c[ImGuiCol_SliderGrab]       = Rgb(145, 143, 140);
-        c[ImGuiCol_SliderGrabActive] = Rgb(185, 182, 176);
+        c[ImGuiCol_CheckMark]        = accentHover;
+        c[ImGuiCol_SliderGrab]       = accent;
+        c[ImGuiCol_SliderGrabActive] = accentHover;
 
         // Buttons
         c[ImGuiCol_Button]        = Rgb(58, 58, 58);
@@ -145,9 +159,9 @@ namespace Nova::Editor::Theme
         c[ImGuiCol_ButtonActive]  = Rgb(92, 92, 92);
 
         // Headers / selectables / menu items (subtle neutral highlight)
-        c[ImGuiCol_Header]        = Rgb(255, 255, 255, 0.10f);
-        c[ImGuiCol_HeaderHovered] = Rgb(255, 255, 255, 0.07f);
-        c[ImGuiCol_HeaderActive]  = Rgb(255, 255, 255, 0.16f);
+        c[ImGuiCol_Header]        = AccentSoft();
+        c[ImGuiCol_HeaderHovered] = Rgb(255, 255, 255, 0.06f);
+        c[ImGuiCol_HeaderActive]  = Rgb(66, 133, 244, 0.32f);
 
         // Separators / grips
         c[ImGuiCol_Separator]        = Rgb(52, 52, 52);
@@ -159,21 +173,21 @@ namespace Nova::Editor::Theme
         c[ImGuiCol_ResizeGripActive]  = Rgb(255, 255, 255, 0.28f);
 
         // Tabs (Unreal-ish: dark inactive, lighter active)
-        c[ImGuiCol_Tab]                = Rgb(24, 24, 24);
-        c[ImGuiCol_TabHovered]         = Rgb(66, 66, 66);
-        c[ImGuiCol_TabActive]          = Rgb(56, 56, 56);
-        c[ImGuiCol_TabUnfocused]       = Rgb(20, 20, 20);
-        c[ImGuiCol_TabUnfocusedActive] = Rgb(44, 44, 44);
+        c[ImGuiCol_Tab]                = Rgb(26, 26, 26);
+        c[ImGuiCol_TabHovered]         = Rgb(58, 58, 58);
+        c[ImGuiCol_TabActive]          = Base();
+        c[ImGuiCol_TabUnfocused]       = Rgb(22, 22, 22);
+        c[ImGuiCol_TabUnfocusedActive] = Base();
 
         // Docking
-        c[ImGuiCol_DockingPreview] = Rgb(180, 176, 168, 0.30f);
+        c[ImGuiCol_DockingPreview] = Rgb(66, 133, 244, 0.35f);
         c[ImGuiCol_DockingEmptyBg] = Rgb(14, 14, 14);
 
         // Text
         c[ImGuiCol_Text]           = Text();
         c[ImGuiCol_TextDisabled]   = TextDim();
-        c[ImGuiCol_TextSelectedBg] = Rgb(160, 156, 148, 0.28f);
-        c[ImGuiCol_NavHighlight]   = Rgb(170, 168, 164);
+        c[ImGuiCol_TextSelectedBg] = Rgb(66, 133, 244, 0.35f);
+        c[ImGuiCol_NavHighlight]   = accent;
 
         c[ImGuiCol_ModalWindowDimBg] = Rgb(0, 0, 0, 0.60f);
 
@@ -185,7 +199,7 @@ namespace Nova::Editor::Theme
         c[ImGuiCol_TableRowBgAlt]     = Rgb(255, 255, 255, 0.025f);
 
         // Misc
-        c[ImGuiCol_DragDropTarget]        = Rgb(200, 196, 188, 0.85f);
+        c[ImGuiCol_DragDropTarget]        = accentHover;
         c[ImGuiCol_NavWindowingHighlight] = Rgb(255, 255, 255, 0.70f);
         c[ImGuiCol_NavWindowingDimBg]     = Rgb(0, 0, 0, 0.35f);
         c[ImGuiCol_PlotLines]             = accent;

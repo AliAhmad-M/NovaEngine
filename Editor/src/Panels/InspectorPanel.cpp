@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <Editor/Panels/InspectorPanel.h>
 #include <Editor/Theme.h>
+#include <Editor/EditorIcons.h>
 #include <Core/ECS/ECS.h>
 #include <Core/Behavior/BehaviorRegistry.h>
 #include <Core/Services.h>
@@ -182,11 +183,18 @@ void drawComponent(
 
 void InspectorPanel::Draw()
 {
-    ImGui::Begin("Inspector");
+    ImGui::Begin(NOVA_WIN_INSPECTOR);
 
     if (m_ctxRef->selectedEntity == -1 || !m_ctxRef->activeSceneRef)
     {
-        ImGui::TextDisabled("No entity selected");
+        // Centered empty state
+        const char* msg = ICON_FA_ARROW_POINTER "  Select an entity to inspect";
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const ImVec2 textSize = ImGui::CalcTextSize(msg);
+        const ImVec2 cursor = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2(cursor.x + std::max(0.0f, (avail.x - textSize.x) * 0.5f),
+            cursor.y + avail.y * 0.4f));
+        ImGui::TextDisabled("%s", msg);
         ImGui::End();
         return;
     }
@@ -544,7 +552,7 @@ void InspectorPanel::drawAddComponentMenu()
 {
     EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
 
-    if (ImGui::Button("Add Component", ImVec2(-1.0f, 0.0f)))
+    if (ImGui::Button(ICON_FA_PLUS "  Add Component", ImVec2(-1.0f, 28.0f)))
         ImGui::OpenPopup("AddComponentPopup");
 
     if (ImGui::BeginPopup("AddComponentPopup"))
