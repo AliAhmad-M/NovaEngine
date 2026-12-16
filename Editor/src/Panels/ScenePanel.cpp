@@ -621,6 +621,37 @@ void ScenePanel::drawBuildLog()
     ImGui::End();
 }
 
+// Icon-only button. ImGui centers text by the font's line box, so icons of
+// different shapes land a pixel or two off. This centers the glyph's own bounds.
+static bool iconButton(const char* icon, const ImVec2& size)
+{
+    ImGui::PushID(icon);
+    const bool clicked = ImGui::Button("##icon", size);
+    ImGui::PopID();
+
+    // Decode the first UTF-8 codepoint of the icon string
+    const unsigned char* c = reinterpret_cast<const unsigned char*>(icon);
+    unsigned int cp = c[0];
+    if      ((cp & 0xE0) == 0xC0) cp = ((cp & 0x1F) << 6)  |  (c[1] & 0x3F);
+    else if ((cp & 0xF0) == 0xE0) cp = ((cp & 0x0F) << 12) | ((c[1] & 0x3F) << 6) | (c[2] & 0x3F);
+    else if ((cp & 0xF8) == 0xF0) cp = ((cp & 0x07) << 18) | ((c[1] & 0x3F) << 12) | ((c[2] & 0x3F) << 6) | (c[3] & 0x3F);
+
+    ImFont* font = ImGui::GetFont();
+    const float fontSize = ImGui::GetFontSize();
+    const ImVec2 rMin = ImGui::GetItemRectMin();
+    const ImVec2 rMax = ImGui::GetItemRectMax();
+    if (const ImFontGlyph* g = font->FindGlyphNoFallback(static_cast<ImWchar>(cp)))
+    {
+        const float scale = fontSize / font->FontSize;
+        const float gw = (g->X1 - g->X0) * scale;
+        const float gh = (g->Y1 - g->Y0) * scale;
+        const ImVec2 pos(std::floor((rMin.x + rMax.x - gw) * 0.5f - g->X0 * scale),
+                         std::floor((rMin.y + rMax.y - gh) * 0.5f - g->Y0 * scale));
+        ImGui::GetWindowDrawList()->AddText(font, fontSize, pos, ImGui::GetColorU32(ImGuiCol_Text), icon);
+    }
+    return clicked;
+}
+
 void ScenePanel::drawTabBar()
 {
     if (m_sceneTabs.empty()) return;
@@ -689,10 +720,13 @@ void ScenePanel::drawTabBar()
 
 void ScenePanel::drawSceneToolBar()
 {
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
+    constexpr float kBtnH = 28.0f;   // CHANGED: one height for every item
+    constexpr float kIconW = 32.0f;
 
-    // Icon tool button. Active tools get an accent fill
-    auto toolBtn = [](const char* label, bool active, const char* tooltip)
+    // CHANGED: vertical padding 0 so the explicit height controls the size
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 0.0f));
+
+    auto toolBtn = [&](const char* label, bool active, const char* tooltip)
         {
             if (active)
             {
@@ -702,7 +736,7 @@ void ScenePanel::drawSceneToolBar()
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
             }
 
-            const bool clicked = ImGui::Button(label, ImVec2(32.0f, 0.0f));
+            const bool clicked = iconButton(label, ImVec2(kIconW, kBtnH));
 
             if (active)
                 ImGui::PopStyleColor(4);
@@ -713,8 +747,7 @@ void ScenePanel::drawSceneToolBar()
             return clicked;
         };
 
-    // Icon toggle button, replaces checkboxes for overlay switches
-    auto toggleBtn = [](const char* label, bool& value, const char* tooltip)
+    auto toggleBtn = [&](const char* label, bool& value, const char* tooltip)
         {
             if (value)
             {
@@ -727,7 +760,7 @@ void ScenePanel::drawSceneToolBar()
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
             }
 
-            if (ImGui::Button(label, ImVec2(32.0f, 0.0f)))
+            if (iconButton(label, ImVec2(kIconW, kBtnH)))
                 value = !value;
             ImGui::PopStyleColor(2);
 
@@ -735,14 +768,13 @@ void ScenePanel::drawSceneToolBar()
                 ImGui::SetTooltip("%s (%s)", tooltip, value ? "on" : "off");
         };
 
-    auto groupSeparator = []()
+    auto groupSeparator = [&]()
         {
             ImGui::SameLine(0.0f, 10.0f);
             const ImVec2 p = ImGui::GetCursorScreenPos();
-            const float h = ImGui::GetFrameHeight();
-            ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 4.0f), ImVec2(p.x, p.y + h - 4.0f),
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 4.0f), ImVec2(p.x, p.y + kBtnH - 4.0f),
                 Theme::U32(Theme::Border()), 1.0f);
-            ImGui::Dummy(ImVec2(1.0f, h));
+            ImGui::Dummy(ImVec2(1.0f, kBtnH));                 // CHANGED: same height
             ImGui::SameLine(0.0f, 10.0f);
         };
 
@@ -758,7 +790,7 @@ void ScenePanel::drawSceneToolBar()
     ImGui::SameLine(0.0f, 6.0f);
 
     bool isLocal = (m_gizmoMode == ImGuizmo::LOCAL);
-    if (ImGui::Button(isLocal ? ICON_FA_CUBE "  Local" : ICON_FA_GLOBE "  World", ImVec2(88.0f, 0.0f)))
+    if (ImGui::Button(isLocal ? ICON_FA_CUBE "  Local" : ICON_FA_GLOBE "  World", ImVec2(88.0f, kBtnH))) // CHANGED
         m_gizmoMode = isLocal ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Toggle Local/World space coordinate system");
@@ -771,34 +803,35 @@ void ScenePanel::drawSceneToolBar()
     toggleBtn(ICON_FA_VIDEO, m_showCameraBounds, "Show camera viewport and bounds");
 
     groupSeparator();
-    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene"))
+    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene", ImVec2(0.0f, kBtnH))) // CHANGED
         NewScene();
 
-    // Build buttons are right-aligned
-    const char* buildLabel   = m_building ? ICON_FA_SPINNER "  Building..." : ICON_FA_PLAY "  Build & Run";
+    const char* buildLabel = m_building ? ICON_FA_SPINNER "  Building..." : ICON_FA_PLAY "  Build & Run";
     const char* compileLabel = m_building ? ICON_FA_SPINNER "  Compiling..." : ICON_FA_CODE "  Compile Scripts";
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float buildW   = ImGui::CalcTextSize(buildLabel).x + st.FramePadding.x * 2.0f;
+    const float buildW = ImGui::CalcTextSize(buildLabel).x + st.FramePadding.x * 2.0f;
     const float compileW = ImGui::CalcTextSize(compileLabel).x + st.FramePadding.x * 2.0f;
-    const float rightX   = ImGui::GetWindowContentRegionMax().x - buildW - compileW - st.ItemSpacing.x;
-    ImGui::SameLine(std::max(rightX, ImGui::GetCursorPosX() + 20.0f));
+    const float rightX = ImGui::GetWindowContentRegionMax().x - buildW - compileW - st.ItemSpacing.x;
+    // Stay on this line first, then read the cursor: reading it before SameLine
+    // gives the start of the next line and lets the buttons overlap New Scene.
+    ImGui::SameLine(0.0f, 20.0f);
+    ImGui::SetCursorPosX(std::max(rightX, ImGui::GetCursorPosX()));
 
     ImGui::BeginDisabled(m_building);
-    if (ImGui::Button(compileLabel))
+    if (ImGui::Button(compileLabel, ImVec2(compileW, kBtnH)))   // CHANGED
         BuildScriptsNow();
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::Success());
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::SuccessHover());
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::SuccessActive());
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
-    if (ImGui::Button(buildLabel))
+    if (ImGui::Button(buildLabel, ImVec2(buildW, kBtnH)))       // CHANGED
         buildAndRunGame();
     ImGui::PopStyleColor(4);
     ImGui::EndDisabled();
 
     ImGui::PopStyleVar();
 
-    // Keyboard shortcuts
     if (!ImGui::GetIO().WantTextInput)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_W)) m_gizmoOp = ImGuizmo::TRANSLATE;
