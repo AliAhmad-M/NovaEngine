@@ -14,6 +14,44 @@
 
 using namespace Nova;
 
+void Engine::registerComponents()
+{
+    m_ecs.RegisterComponent<Transform2D>();
+    m_ecs.RegisterComponent<Parent>();
+    m_ecs.RegisterComponent<WorldTransform2D>();
+    m_ecs.RegisterComponent<BehaviorScript>();
+    m_ecs.RegisterComponent<Sprite2D>();
+    m_ecs.RegisterComponent<RigidBody2D>();
+    m_ecs.RegisterComponent<Tilemap2D>();
+    m_ecs.RegisterComponent<Camera2D>();
+}
+
+void Engine::initializeSystems()
+{
+    m_ecs.RegisterSystem<TransformSystem2D>();
+    m_ecs.AddComponentToSystem<Transform2D, TransformSystem2D>();
+    m_ecs.AddComponentToSystem<WorldTransform2D, TransformSystem2D>();
+
+    m_ecs.RegisterSystem<ScriptSystem>();
+    m_ecs.AddComponentToSystem<BehaviorScript, ScriptSystem>();
+
+    m_ecs.RegisterSystem<SpriteSystem2D>();
+    m_ecs.AddComponentToSystem<WorldTransform2D, SpriteSystem2D>();
+    m_ecs.AddComponentToSystem<Sprite2D, SpriteSystem2D>();
+
+    m_ecs.RegisterSystem<CameraSystem2D>();
+    m_ecs.AddComponentToSystem<Camera2D, CameraSystem2D>();
+
+    m_ecs.RegisterSystem<RigidBodySystem2D>();
+    m_ecs.AddComponentToSystem<Transform2D, RigidBodySystem2D>();
+    m_ecs.AddComponentToSystem<RigidBody2D, RigidBodySystem2D>();
+
+    m_ecs.RegisterSystem<TilemapSystem2D>();
+    m_ecs.AddComponentToSystem<Transform2D, TilemapSystem2D>();
+    m_ecs.AddComponentToSystem<WorldTransform2D, TilemapSystem2D>();
+    m_ecs.AddComponentToSystem<Tilemap2D, TilemapSystem2D>();
+}
+
 void Engine::renderApplication()
 {
     m_frameProfiler.BeginGpu();
@@ -50,7 +88,8 @@ void Engine::renderApplication()
     }
 
     Matrix4x4 projection = Matrix4x4::CreateOrthographicOffCenter(
-        0, projW, projH, 0, -100.0f, 100.0f);
+        0, projW, projH, 0, -100.0f, 100.0f
+    );
 
     m_renderer.Begin(projection);
     m_spriteSystem2dRef->Update();
@@ -63,6 +102,7 @@ bool Engine::Init()
 {
     Services::Init();
     Services::Register(&m_ecs);
+	Services::Register(&m_threadPool);
     Services::Register(&m_window);
     Services::Register(&m_renderer);
     Services::Register(&m_inputMap);
@@ -98,9 +138,9 @@ bool Engine::Init()
 
 void Engine::ConfigureWindow(int width, int height, int windowMode, bool resizable, int stretchMode)
 {
-    m_baseWidth = std::max(1, width);
-    m_baseHeight = std::max(1, height);
-    m_stretchMode = std::clamp(stretchMode, 0, 2);
+    m_baseWidth     = std::max(1, width);
+    m_baseHeight    = std::max(1, height);
+    m_stretchMode   = std::clamp(stretchMode, 0, 2);
 
     m_window.SetResizable(resizable);
     m_window.SetWindowMode(windowMode, m_baseWidth, m_baseHeight);
@@ -164,42 +204,4 @@ void Engine::Close()
     m_frameProfiler.Shutdown();
     m_window.Exit();
     Services::Shutdown();
-}
-
-void Engine::registerComponents()
-{
-    m_ecs.RegisterComponent<Transform2D>();
-    m_ecs.RegisterComponent<Parent>();
-    m_ecs.RegisterComponent<WorldTransform2D>();
-    m_ecs.RegisterComponent<BehaviorScript>();
-    m_ecs.RegisterComponent<Sprite2D>();
-    m_ecs.RegisterComponent<RigidBody2D>();
-    m_ecs.RegisterComponent<Tilemap2D>();
-    m_ecs.RegisterComponent<Camera2D>();
-}
-
-void Engine::initializeSystems()
-{
-    m_ecs.RegisterSystem<TransformSystem2D>();
-    m_ecs.AddComponentToSystem<Transform2D, TransformSystem2D>();
-    m_ecs.AddComponentToSystem<WorldTransform2D, TransformSystem2D>();
-
-    m_ecs.RegisterSystem<ScriptSystem>();
-    m_ecs.AddComponentToSystem<BehaviorScript, ScriptSystem>();
-
-    m_ecs.RegisterSystem<SpriteSystem2D>();
-    m_ecs.AddComponentToSystem<WorldTransform2D, SpriteSystem2D>();
-    m_ecs.AddComponentToSystem<Sprite2D, SpriteSystem2D>();
-
-    m_ecs.RegisterSystem<CameraSystem2D>();
-    m_ecs.AddComponentToSystem<Camera2D, CameraSystem2D>();
-
-    m_ecs.RegisterSystem<RigidBodySystem2D>();
-    m_ecs.AddComponentToSystem<Transform2D, RigidBodySystem2D>();
-    m_ecs.AddComponentToSystem<RigidBody2D, RigidBodySystem2D>();
-
-    m_ecs.RegisterSystem<TilemapSystem2D>();
-    m_ecs.AddComponentToSystem<Transform2D, TilemapSystem2D>();
-    m_ecs.AddComponentToSystem<WorldTransform2D, TilemapSystem2D>();
-    m_ecs.AddComponentToSystem<Tilemap2D, TilemapSystem2D>();
 }

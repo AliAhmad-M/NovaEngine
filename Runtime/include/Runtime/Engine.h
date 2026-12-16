@@ -2,6 +2,7 @@
 
 #include <Core/ECS/ECS.h>
 #include <Core/Systems.h>
+#include <Core/ThreadPool.h>
 #include <Platform/Window.h>
 #include <Platform/InputMap.h>
 #include <Graphics/Renderer.h>
@@ -72,6 +73,7 @@ namespace Nova
 		void initializeSystems();
 
 		ECS           m_ecs;
+		ThreadPool	  m_threadPool;
 		Window        m_window;
 		InputMap      m_inputMap;
 		Renderer      m_renderer;

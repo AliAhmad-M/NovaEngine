@@ -88,9 +88,9 @@ void SpriteSystem2D::Update(float dt)
         const float worldW = frameW * t->scale.x;
         const float worldH = frameH * t->scale.y;
 
-        const float boundsLeft = std::min(t->position.x, t->position.x + worldW);
-        const float boundsRight = std::max(t->position.x, t->position.x + worldW);
-        const float boundsTop = std::min(t->position.y, t->position.y + worldH);
+        const float boundsLeft   = std::min(t->position.x, t->position.x + worldW);
+        const float boundsRight  = std::max(t->position.x, t->position.x + worldW);
+        const float boundsTop    = std::min(t->position.y, t->position.y + worldH);
         const float boundsBottom = std::max(t->position.y, t->position.y + worldH);
 
         if (boundsRight < cullLeft || boundsLeft > cullRight ||
