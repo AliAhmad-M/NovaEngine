@@ -41,7 +41,6 @@ namespace Nova
      */
     struct Sprite2D
     {
-        // --- Hot rendering fields (packed into a single 64-byte cache line) ---
         Texture* texture = nullptr;
 
         int frame = 0;   // Current frame
@@ -59,7 +58,6 @@ namespace Nova
         Sprite2DAnimCache m_animCache;
 
     public:
-        // --- Cold / infrequent fields ---
         std::string texturePath;
 
         Rectangle src;  // Sprite src rect

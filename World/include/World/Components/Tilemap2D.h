@@ -104,6 +104,17 @@ namespace Nova
         void ClearRebuildFlag() { m_dirty = false; }
 
         /**
+         * @brief Consumes any pending request to open a file picker and add a new tileset.
+         * @return True if a picker-assisted tileset addition was requested.
+         */
+        bool ConsumePickNewTilesetRequest()
+        {
+            bool requested = m_pickNewTileset;
+            m_pickNewTileset = false;
+            return requested;
+        }
+
+        /**
          * @brief Construct a tilemap component.
          * @param tileW Width of a single tile in pixels.
          * @param tileH Height of a single tile in pixels.
@@ -142,6 +153,7 @@ namespace Nova
                 pendingFirstgid = o.pendingFirstgid;
 
                 m_dirty = o.m_dirty;
+                m_pickNewTileset = o.m_pickNewTileset;
                 m_mapW = o.m_mapW;
                 m_mapH = o.m_mapH;
                 m_tileW = o.m_tileW;
@@ -465,11 +477,23 @@ namespace Nova
             visitor.Button("Rebuild Tilemap", [this] { m_dirty = true; });
 
             visitor.Header("Map");
-            visitor.Path("Path", &m_sourceMapPath, ".json");
+            {
+                std::string oldMapPath = m_sourceMapPath;
+                visitor.Path("Path", &m_sourceMapPath, ".json");
+                if (m_sourceMapPath != oldMapPath)
+                    m_dirty = true;
+            }
 
-            // Read-only tile width and height
-            visitor.ReadOnly("Tile W", std::to_string(m_tileW).c_str());
-            visitor.ReadOnly("Tile H", std::to_string(m_tileH).c_str());
+            {
+                int oldW = m_tileW;
+                int oldH = m_tileH;
+                visitor.Int("Tile W", &m_tileW);
+                visitor.Int("Tile H", &m_tileH);
+                m_tileW = std::max(1, m_tileW);
+                m_tileH = std::max(1, m_tileH);
+                if (m_tileW != oldW || m_tileH != oldH)
+                    m_dirty = true;
+            }
 
             visitor.Group("Tilesets", [&]
                 {
@@ -479,24 +503,51 @@ namespace Nova
                     {
                         std::string n = std::to_string(i);
                         TilesetSource2D& src = m_tilesetSources[i];
-                        visitor.ReadOnly(("Texture " + n).c_str(), src.texturePath.c_str());
-                        visitor.ReadOnly(("First GID " + n).c_str(), std::to_string(src.firstgid).c_str());
+                        std::string oldTex = src.texturePath;
+                        int oldGid = src.firstgid;
+
+                        visitor.Path(("Texture " + n).c_str(), &src.texturePath, ".png");
+                        visitor.Int(("First GID " + n).c_str(), &src.firstgid);
                         visitor.Button(("Remove##" + n).c_str(), [&removeIdx, i] { removeIdx = i; });
+
+                        if (src.texturePath != oldTex || src.firstgid != oldGid)
+                            m_dirty = true;
                     }
 
                     if (removeIdx >= 0)
                     {
                         m_tilesetSources.erase(m_tilesetSources.begin() + removeIdx);
+                        m_dirty = true;
                     }
 
-                    visitor.ReadOnly("", "Edit tilesets via map JSON, then click 'Rebuild Tilemap'.");
+                    visitor.Path("New Texture", &pendingTexturePath, ".png");
+                    visitor.Int("New First GID", &pendingFirstgid);
+                    visitor.ReadOnly("", "First GID: -1 = auto");
+                    visitor.Button("Add Tileset", [this]
+                        {
+                            if (pendingTexturePath.empty())
+                            {
+                                m_pickNewTileset = true;
+                                return;
+                            }
+                            m_tilesetSources.push_back({ pendingTexturePath, pendingFirstgid });
+                            pendingTexturePath.clear();
+                            pendingFirstgid = -1;
+                            m_dirty = true;
+                        });
                 });
 
             visitor.Header("Collision");
-            visitor.Int("Layer", &collisionLayer);
-            visitor.String("GIDs", &collisionGids);
-            visitor.ReadOnly("", "Comma-separated e.g. 1,2,5. Click 'Rebuild Tilemap' to apply.");
-            collisionLayer = std::max(0, collisionLayer);
+            {
+                int oldLayer = collisionLayer;
+                std::string oldGids = collisionGids;
+                visitor.Int("Layer", &collisionLayer);
+                visitor.String("GIDs", &collisionGids);
+                visitor.ReadOnly("", "Comma-separated e.g. 1,2,5");
+                collisionLayer = std::max(0, collisionLayer);
+                if (collisionLayer != oldLayer || collisionGids != oldGids)
+                    m_dirty = true;
+            }
         }
 
     private:
@@ -676,6 +727,7 @@ namespace Nova
         }
 
         bool m_dirty = false;
+        bool m_pickNewTileset = false;
 
         int m_mapW = 0;
         int m_mapH = 0;

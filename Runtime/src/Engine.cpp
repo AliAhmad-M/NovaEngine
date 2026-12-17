@@ -158,6 +158,8 @@ void Engine::Update()
         m_deltaTime = (float)(currentTime - lastTime);
         lastTime = currentTime;
 
+        m_sceneManager.ApplyPendingScene();
+
         m_window.PollEvents();
         if (m_window.ShouldClose()) m_running = false;
 

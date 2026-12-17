@@ -177,6 +177,11 @@ namespace Nova::Editor
          */
         int GetActiveTabIndex() const { return m_activeTab; }
         /**
+         * @brief Gets the pending tab index queued for selection.
+         * @return Pending tab index, or -1 when none is queued.
+         */
+        int GetPendingTabIndex() const { return m_tabToSelect; }
+        /**
          * @brief Sets the active scene tab by index.
          * @param index Tab index to activate.
          */

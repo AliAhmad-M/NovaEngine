@@ -252,6 +252,26 @@ void EditorApp::Run()
         if (m_showInspector)    m_inspectorPanel->Draw();
         if (m_showAssetBrowser) m_assetBrowserPanel->Draw();
         if (m_scenePanel)       m_scenePanel->Draw();
+
+        if (m_waitingForStartupLogsClear)
+        {
+            ++m_startupWaitFrames;
+            const bool sceneReady = !m_scenePanel ||
+                !m_scenePanel->HasOpenScenes() ||
+                (m_startupTargetTab < 0 && m_scenePanel->GetActiveTabIndex() >= 0) ||
+                (m_startupTargetTab >= 0 && m_scenePanel->GetActiveTabIndex() == m_startupTargetTab) ||
+                m_startupWaitFrames >= 5;
+
+            if (sceneReady)
+            {
+                m_waitingForStartupLogsClear = false;
+                m_startupTargetTab = -1;
+                m_startupWaitFrames = 0;
+                if (m_consolePanel)
+                    m_consolePanel->SetSuppressLogs(false);
+            }
+        }
+
         if (m_showConsole)      m_consolePanel->Draw();
 
         if (m_focusAssetBrowserOnce)
@@ -717,6 +737,12 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
         m_scenePanel->FocusBuildOutputOnce();
     }
 
+    if (m_consolePanel)
+        m_consolePanel->SetSuppressLogs(true);
+    m_waitingForStartupLogsClear = true;
+    m_startupTargetTab = m_scenePanel ? m_scenePanel->GetPendingTabIndex() : -1;
+    m_startupWaitFrames = 0;
+
     m_projectOpening = false;
 }
 
@@ -760,6 +786,11 @@ void EditorApp::closeProject()
     m_settings.Clear();
     m_ctx.selectedEntity = -1;
     m_focusAssetBrowserOnce = false;
+    m_waitingForStartupLogsClear = false;
+    m_startupTargetTab = -1;
+    m_startupWaitFrames = 0;
+    if (m_consolePanel)
+        m_consolePanel->SetSuppressLogs(true);
 }
 
 void EditorApp::buildScripts()

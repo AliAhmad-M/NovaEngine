@@ -14,6 +14,20 @@ using namespace Nova::Editor;
 
 ConsolePanel::ConsolePanel(Context* ctx) : m_ctx(ctx) {}
 
+void ConsolePanel::Clear()
+{
+    Debug::Clear();
+    m_selected = -1;
+    m_lastCount = 0;
+}
+
+void ConsolePanel::SetSuppressLogs(bool suppress)
+{
+    if (m_suppressLogs && !suppress)
+        Clear();
+    m_suppressLogs = suppress;
+}
+
 // Icon toggle used for the toolbar options and level filters
 static void ToggleButton(const char* label, bool& value, ImVec4 onColor, const char* tooltip)
 {
@@ -45,7 +59,8 @@ void ConsolePanel::Draw()
 {
     ImGui::Begin(NOVA_WIN_CONSOLE, nullptr, ImGuiWindowFlags_NoMove);
 
-    const auto& entries = Debug::GetEntries();
+    static const std::vector<LogEntry> kEmptyEntries;
+    const auto& entries = m_suppressLogs ? kEmptyEntries : Debug::GetEntries();
 
     // Count per level (shown on the toggle buttons, like Unity)
     int nLog = 0, nInfo = 0, nWarn = 0, nError = 0;
@@ -63,7 +78,7 @@ void ConsolePanel::Draw()
     // Toolbar
     namespace Theme = Nova::Editor::Theme;
 
-    if (ImGui::Button(ICON_FA_TRASH_CAN "  Clear")) { Debug::Clear(); m_selected = -1; }
+    if (ImGui::Button(ICON_FA_TRASH_CAN "  Clear")) { Clear(); }
     ImGui::SameLine(0.0f, 4.0f);
     ToggleButton(ICON_FA_LAYER_GROUP "  Collapse", m_collapse, Theme::Text(), "Group identical messages");
     ImGui::SameLine(0.0f, 2.0f);

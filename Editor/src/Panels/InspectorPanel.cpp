@@ -608,7 +608,6 @@ void InspectorPanel::Draw()
 
                         cb(picked);
                         s_changed = true;
-                        cur->MarkRebuildNeeded();
 
                         if (m_ctxRef->scenePanelRef)
                             m_ctxRef->scenePanelRef->MarkSceneAsDirty();
@@ -618,6 +617,31 @@ void InspectorPanel::Draw()
 
                 // Fetch component again
                 tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
+
+                if (tm && tm->ConsumePickNewTilesetRequest())
+                {
+                    std::string assetsDir = projectRoot.empty()
+                        ? ""
+                        : (projectRoot / "assets").string();
+
+                    std::string picked = OpenNativeFileDialog(
+                        "Select Tileset Texture",
+                        "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)",
+                        "*.png;*.jpg;*.jpeg;*.bmp;*.tga",
+                        assetsDir);
+
+                    if (!picked.empty())
+                    {
+                        tm->AddTilesetSourceRecord(picked, tm->pendingFirstgid);
+                        tm->pendingTexturePath.clear();
+                        tm->pendingFirstgid = -1;
+                        tm->MarkRebuildNeeded();
+                        s_changed = true;
+
+                        if (m_ctxRef->scenePanelRef)
+                            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+                    }
+                }
 
                 if (menu.copyRequested && tm)
                 {
@@ -674,6 +698,9 @@ void InspectorPanel::Draw()
                 if (tm && tm->NeedsRebuild() && !ImGui::IsAnyItemActive())
                 {
                     tm->ClearRebuildFlag();
+                    s_changed = true;
+                    if (m_ctxRef->scenePanelRef)
+                        m_ctxRef->scenePanelRef->MarkSceneAsDirty();
 
                     // Copy settings needed to rebuild
                     const std::string mapPath = tm->GetSourceMapPath();
@@ -685,14 +712,20 @@ void InspectorPanel::Draw()
                     const std::string pendingTex = tm->pendingTexturePath;
                     const int pendingGid = tm->pendingFirstgid;
 
+                    Tilemap2D fresh(tileW, tileH);
+                    fresh.SetSourceMapPath(mapPath);
+                    fresh.collisionLayer = collisionLayer;
+                    fresh.collisionGids = collisionGids;
+                    fresh.pendingTexturePath = pendingTex;
+                    fresh.pendingFirstgid = pendingGid;
+
                     if (!tilesets.empty() && !mapPath.empty())
                     {
-                        Tilemap2D fresh(tileW, tileH);
-
                         bool tilesetsOk = true;
                         for (const auto& src : tilesets)
                         {
-                            const Texture* tex = m_contentLoaderRef->LoadTexture(src.texturePath);
+                            const std::string resolvedTex = ResolveProjectPath(src.texturePath, projectRoot).string();
+                            const Texture* tex = m_contentLoaderRef->LoadTexture(resolvedTex);
                             if (!tex)
                             {
                                 Debug::LogError("[Tilemap] Failed to load tileset: %s", src.texturePath.c_str());
@@ -704,7 +737,8 @@ void InspectorPanel::Draw()
 
                         if (tilesetsOk)
                         {
-                            if (const Json* mapJson = m_contentLoaderRef->LoadJson(mapPath, true))
+                            const std::string resolvedMap = ResolveProjectPath(mapPath, projectRoot).string();
+                            if (const Json* mapJson = m_contentLoaderRef->LoadJson(resolvedMap, true))
                                 fresh.LoadTilemap(*mapJson, mapPath);
                             fresh.SetSourceMapPath(mapPath);
 
@@ -722,14 +756,17 @@ void InspectorPanel::Draw()
                                     fresh.GenerateCollisionData(collisionLayer, tileIds);
                             }
 
-                            fresh.collisionLayer = collisionLayer;
-                            fresh.collisionGids = collisionGids;
-                            fresh.pendingTexturePath = pendingTex;
-                            fresh.pendingFirstgid = pendingGid;
-
                             m_ecsRef->RemoveComponent<Tilemap2D>(entity);
                             m_ecsRef->AddComponent<Tilemap2D>(entity, std::move(fresh));
                         }
+                    }
+                    else
+                    {
+                        for (const auto& src : tilesets)
+                            fresh.AddTilesetSourceRecord(src.texturePath, src.firstgid);
+
+                        m_ecsRef->RemoveComponent<Tilemap2D>(entity);
+                        m_ecsRef->AddComponent<Tilemap2D>(entity, std::move(fresh));
                     }
                 }
             }
@@ -1067,7 +1104,13 @@ void InspectorPanel::drawBehaviorScript(BehaviorScript& bs, ComponentMenuState& 
         {
             ImGui::Separator();
             EditorFields visitor;
+            BeginPropertyTable();
             bs.instance->ReflectFields(visitor);
+            EndPropertyTable();
+        }
+        else if (!bs.scriptPath.empty())
+        {
+            ImGui::TextDisabled("Script instance not loaded");
         }
 
         EndComponent();
