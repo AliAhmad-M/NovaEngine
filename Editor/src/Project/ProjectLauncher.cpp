@@ -485,9 +485,9 @@ void ProjectLauncher::Draw(
         ImGui::SameLine();
 
         // Accent
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
 
         if (ImGui::Button("New Project", ImVec2(newW, 0.0f)))
@@ -1000,9 +1000,9 @@ void ProjectLauncher::Draw(
         ImGui::SameLine();
 
         ImGui::BeginDisabled(!canCreate);
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
 
         const bool createClicked = ImGui::Button("Create Project", ImVec2(createW, 0.0f));
@@ -1055,9 +1055,9 @@ void ProjectLauncher::Draw(
 
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 8.0f));
 
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Danger());
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.96f, 0.44f, 0.44f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.32f, 0.32f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::DangerFill());
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::DangerFillHover());
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::DangerFillActive());
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
 
         if (ImGui::Button("Move to Recycle Bin", ImVec2(200.0f, 0.0f)))

@@ -780,9 +780,10 @@ void AssetBrowserPanel::drawModals()
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::PushStyleColor(ImGuiCol_Button, Theme::Danger());
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::DangerHover());
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::DangerActive());
+        ImGui::PushStyleColor(ImGuiCol_Button, Theme::DangerFill());
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::DangerFillHover());
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::DangerFillActive());
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
         if (ImGui::Button("Delete", ImVec2(100, 0)))
         {
             std::error_code ec;
@@ -793,7 +794,7 @@ void AssetBrowserPanel::drawModals()
             refresh();
             ImGui::CloseCurrentPopup();
         }
-        ImGui::PopStyleColor(3);
+        ImGui::PopStyleColor(4);
 
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(100, 0)))

@@ -300,9 +300,9 @@ void InputMapPanel::drawToolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 5.0f));
 
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
     if (ImGui::Button("+ Add Action"))
     {
@@ -421,7 +421,7 @@ void InputMapPanel::drawBindingList()
 
                 ImGui::TableSetColumnIndex(1);
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(Theme::Accent(), "%s", keyLabel);
+                ImGui::TextColored(Theme::AccentText(), "%s", keyLabel);
 
                 ImGui::TableSetColumnIndex(2);
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 2.0f));
@@ -435,10 +435,12 @@ void InputMapPanel::drawBindingList()
                 }
                 ImGui::SameLine(0.0f, 4.0f);
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.35f, 0.14f, 0.14f, 0.7f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Danger());
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::DangerFillHover());
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::DangerFillActive());
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
                 if (ImGui::SmallButton("Del"))
                     deleteIdx = i;
-                ImGui::PopStyleColor(2);
+                ImGui::PopStyleColor(4);
                 ImGui::PopStyleVar(2);
 
                 ImGui::PopID();

@@ -152,9 +152,9 @@ void ProjectSettingsPanel::DrawPhysics(bool& open)
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
     if (ImGui::Button("Save & Apply", ImVec2(120.0f, 0.0f)))
     {
@@ -391,9 +391,9 @@ void ProjectSettingsPanel::DrawResolution(bool& open)
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+    ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
     if (ImGui::Button("Save Settings", ImVec2(120.0f, 0.0f)))
     {

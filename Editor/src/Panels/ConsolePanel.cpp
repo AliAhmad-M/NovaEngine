@@ -20,16 +20,21 @@ static void ToggleButton(const char* label, bool& value, ImVec4 onColor, const c
     if (value)
     {
         ImGui::PushStyleColor(ImGuiCol_Button, Nova::Editor::Theme::Rgb(255, 255, 255, 0.08f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Nova::Editor::Theme::Rgb(255, 255, 255, 0.10f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Nova::Editor::Theme::Rgb(255, 255, 255, 0.10f));
         ImGui::PushStyleColor(ImGuiCol_Text, onColor);
     }
     else
     {
+        // Hover stays dark so the dim label keeps 7:1 contrast
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Nova::Editor::Theme::Rgb(255, 255, 255, 0.06f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Nova::Editor::Theme::Rgb(255, 255, 255, 0.06f));
         ImGui::PushStyleColor(ImGuiCol_Text, Nova::Editor::Theme::TextDim());
     }
     if (ImGui::Button(label))
         value = !value;
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(4);
     if (tooltip && ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", tooltip);
 }

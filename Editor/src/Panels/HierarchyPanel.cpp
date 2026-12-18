@@ -447,7 +447,7 @@ void HierarchyPanel::drawCreateButton()
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 5.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, Theme::Raised());
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::RaisedHover());
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
     ImGui::PushStyleColor(ImGuiCol_Text, Theme::Text());
 
     if (ImGui::Button(ICON_FA_PLUS "  Add Entity", ImVec2(-1.0f, 28.0f)))
@@ -672,7 +672,7 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
     float cy = (rowMin.y + rowMax.y) * 0.5f;
     float x = rowMin.x + ImGui::GetTreeNodeToLabelSpacing();
 
-    ImU32 tint = selected ? Theme::U32(Theme::AccentHover())
+    ImU32 tint = selected ? Theme::U32(Theme::AccentText())
         : IM_COL32(150, 150, 160, 255);
     const char* icon = entityIcon(node.id);
     const ImVec2 iconTextSize = ImGui::CalcTextSize(icon);

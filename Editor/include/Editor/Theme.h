@@ -54,29 +54,45 @@ namespace Nova::Editor::Theme
     /** @brief Returns the text color used on top of accent fills. */
     inline ImVec4 OnAccent()     { return Rgb(255, 255, 255); }
 
-    /** @brief Returns the success color (play / build). */
-    inline ImVec4 Success()       { return Rgb(56, 158, 92); }
+    // Contrast: every text color below reaches WCAG AAA (7:1) on the surfaces it
+    // is drawn on, including hover states. Accent() stays bright for icons,
+    // outlines and checkmarks (WCAG 1.4.11 needs 3:1 there); filled buttons
+    // with white text use the darker *Fill colors instead.
+
+    /** @brief Filled accent button behind white text (white: 7.6:1). */
+    inline ImVec4 AccentFill()       { return Rgb(41, 82, 151); }
+    /** @brief Hovered filled accent button (white: 7.3:1). */
+    inline ImVec4 AccentFillHover()  { return Rgb(42, 85, 156); }
+    /** @brief Pressed filled accent button (white: 8.8:1). */
+    inline ImVec4 AccentFillActive() { return Rgb(36, 73, 134); }
+    /** @brief Accent-colored text and icons on dark surfaces (7.4:1 on AccentSoft). */
+    inline ImVec4 AccentText()       { return Rgb(180, 208, 255); }
+
+    /** @brief Returns the success button fill (play / build), white text 7.6:1. */
+    inline ImVec4 Success()       { return Rgb(34, 95, 55); }
     /** @brief Returns the hover success color. */
-    inline ImVec4 SuccessHover()  { return Rgb(72, 180, 108); }
+    inline ImVec4 SuccessHover()  { return Rgb(35, 99, 57); }
     /** @brief Returns the active success color. */
-    inline ImVec4 SuccessActive() { return Rgb(44, 136, 78); }
+    inline ImVec4 SuccessActive() { return Rgb(30, 84, 49); }
 
-    /** @brief Log level colors. */
-    inline ImVec4 InfoColor()  { return Rgb(110, 170, 255); }
-    inline ImVec4 WarnColor()  { return Rgb(240, 190, 80); }
-    inline ImVec4 ErrorColor() { return Rgb(240, 100, 100); }
+    /** @brief Log level colors (7.2:1 or more on every console background). */
+    inline ImVec4 InfoColor()  { return Rgb(176, 209, 255); }
+    inline ImVec4 WarnColor()  { return Rgb(242, 201, 109); }
+    inline ImVec4 ErrorColor() { return Rgb(249, 192, 192); }
 
-    /** @brief Returns the default danger color. */
-    inline ImVec4 Danger()       { return Rgb(196, 96, 88); }
-    /** @brief Returns the hover danger color. */
-    inline ImVec4 DangerHover()  { return Rgb(214, 118, 110); }
-    /** @brief Returns the active danger color. */
-    inline ImVec4 DangerActive() { return Rgb(168, 74, 68); }
+    /** @brief Danger-colored text on dark surfaces (7.6:1 on popups). */
+    inline ImVec4 Danger()       { return Rgb(255, 170, 160); }
+    /** @brief Filled danger button behind white text (white: 7.6:1). */
+    inline ImVec4 DangerFill()       { return Rgb(131, 64, 59); }
+    /** @brief Hovered filled danger button (white: 7.3:1). */
+    inline ImVec4 DangerFillHover()  { return Rgb(135, 66, 61); }
+    /** @brief Pressed filled danger button (white: 8.7:1). */
+    inline ImVec4 DangerFillActive() { return Rgb(116, 57, 52); }
 
     /** @brief Returns the primary text color. */
     inline ImVec4 Text()    { return Rgb(228, 226, 222); }
-    /** @brief Returns the dimmed text color. */
-    inline ImVec4 TextDim() { return Rgb(140, 138, 134); }
+    /** @brief Returns the dimmed text color (7.2:1 on hovered rows, 8.6:1 on windows). */
+    inline ImVec4 TextDim() { return Rgb(194, 193, 191); }
 
     /**
      * @brief Applies the Nova editor theme to the active ImGui style.
@@ -155,8 +171,8 @@ namespace Nova::Editor::Theme
 
         // Buttons
         c[ImGuiCol_Button]        = Rgb(58, 58, 58);
-        c[ImGuiCol_ButtonHovered] = Rgb(72, 72, 72);
-        c[ImGuiCol_ButtonActive]  = Rgb(92, 92, 92);
+        c[ImGuiCol_ButtonHovered] = Rgb(64, 64, 64);   // text 8.0:1
+        c[ImGuiCol_ButtonActive]  = Rgb(50, 50, 50);   // pressed goes darker so text stays readable
 
         // Headers / selectables / menu items (subtle neutral highlight)
         c[ImGuiCol_Header]        = AccentSoft();

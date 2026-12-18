@@ -730,9 +730,9 @@ void ScenePanel::drawSceneToolBar()
         {
             if (active)
             {
-                ImGui::PushStyleColor(ImGuiCol_Button, Theme::Accent());
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentHover());
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentActive());
+                ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
             }
 
@@ -752,17 +752,22 @@ void ScenePanel::drawSceneToolBar()
             if (value)
             {
                 ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentSoft());
-                ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentHover());
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Rgb(66, 133, 244, 0.16f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::Rgb(66, 133, 244, 0.16f));
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentText());
             }
             else
             {
+                // Hover stays dark so the dim icon keeps 7:1 contrast
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Rgb(255, 255, 255, 0.06f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::Rgb(255, 255, 255, 0.06f));
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
             }
 
             if (iconButton(label, ImVec2(kIconW, kBtnH)))
                 value = !value;
-            ImGui::PopStyleColor(2);
+            ImGui::PopStyleColor(4);
 
             if (tooltip && ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s (%s)", tooltip, value ? "on" : "off");
