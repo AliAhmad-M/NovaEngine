@@ -135,72 +135,72 @@ endif()
 
 static const char* kMainTemplate = R"CPP(
 #include <Runtime/Engine.h>
+#include <Runtime/ContentLoader.h>
 #include <Core/Services.h>
 #include <Core/ECS/ECS.h>
 #include <Physics/Systems/RigidBodySystem2D.h>
 #include <Platform/InputMap.h>
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 
 using namespace Nova;
 
 // Applies settings.json to engine
 static void LoadProjectSettings(Engine& runtime, const std::filesystem::path& file)
 {
-    std::ifstream f(file);
-    if (!f) 
+    if (!std::filesystem::exists(file))
         return;
 
-    auto root = nlohmann::json::parse(f, nullptr, false);
-    if (root.is_discarded() || !root.is_object())
+    ContentLoader* loader = Services::Fetch<ContentLoader>();
+    const Json* rootPtr = loader ? loader->LoadJson(file.string(), true) : nullptr;
+    if (!rootPtr || !rootPtr->IsObject())
         return;
 
-    if (auto it = root.find("input"); it != root.end() && it->is_object() && it->contains("bindings"))
+    const Json& root = *rootPtr;
+
+    if (root.Contains("input") && root["input"].IsObject() && root["input"].Contains("bindings"))
     {
         if (InputMap* input = Services::Fetch<InputMap>())
         {
             input->ClearBindings();
-            for (const auto& e : (*it)["bindings"])
+            for (const auto& e : root["input"]["bindings"])
             {
-                if (e.is_object() &&
-                    e.contains("action") && e["action"].is_string() &&
-                    e.contains("key")    && e["key"].is_number_integer())
+                if (e.IsObject() &&
+                    e.Contains("action") && e["action"].IsString() &&
+                    e.Contains("key")    && e["key"].IsInt())
                 {
-                    input->Bind(e["action"].get<std::string>(), e["key"].get<int>());
+                    input->Bind(e["action"].AsString(), e["key"].AsInt());
                 }
             }
         }
     }
 
-    if (auto it = root.find("physics"); it != root.end() && it->is_object())
+    if (root.Contains("physics") && root["physics"].IsObject())
     {
         if (ECS* ecs = Services::Fetch<ECS>())
         {
             if (auto phys = ecs->GetSystem<RigidBodySystem2D>())
             {
-                const auto& p = *it;
-                float gx = p.value("gravityX", 0.0f);
-                float gy = p.value("gravityY", 9.81f);
+                const Json& p = root["physics"];
+                float gx = p.Value("gravityX", 0.0f);
+                float gy = p.Value("gravityY", 9.81f);
                 phys->SetGravity(Vector2(gx, gy));
-                phys->SetSubStepCount(p.value("subStepCount", 4));
-                phys->SetEnableSleeping(p.value("enableSleeping", true));
-                phys->SetEnableContinuous(p.value("enableContinuous", true));
+                phys->SetSubStepCount(p.Value("subStepCount", 4));
+                phys->SetEnableSleeping(p.Value("enableSleeping", true));
+                phys->SetEnableContinuous(p.Value("enableContinuous", true));
             }
         }
     }
 
-    if (auto it = root.find("window"); it != root.end() && it->is_object())
+    if (root.Contains("window") && root["window"].IsObject())
     {
-        const auto& w = *it;
-        int width = std::max(1, w.value("width", 1280));
-        int height = std::max(1, w.value("height", 720));
-        int windowMode = std::clamp(w.value("windowMode", 0), 0, 2);
-        bool resizable = w.value("resizable", true);
-        int stretchMode = std::clamp(w.value("stretchMode", 0), 0, 2);
+        const Json& w = root["window"];
+        int width = std::max(1, w.Value("width", 1280));
+        int height = std::max(1, w.Value("height", 720));
+        int windowMode = std::clamp(w.Value("windowMode", 0), 0, 2);
+        bool resizable = w.Value("resizable", true);
+        int stretchMode = std::clamp(w.Value("stretchMode", 0), 0, 2);
         runtime.ConfigureWindow(width, height, windowMode, resizable, stretchMode);
     }
 }

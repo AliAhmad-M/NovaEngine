@@ -14,6 +14,17 @@ CameraSystem2D::CameraSystem2D()
 
 void CameraSystem2D::Update(float dt)
 {
+    (void)dt;
+
+    if (entities.empty())
+    {
+        Services::Unregister<Camera2D>();
+        return;
+    }
+
+    auto* cameraSet = m_ecsRef->GetComponentSparseSet<Camera2D>();
+    auto* worldTransformSet = m_ecsRef->GetComponentSparseSet<WorldTransform2D>();
+
     int windowWidth, windowHeight;
     m_windowRef->GetSize(&windowWidth, &windowHeight);
 
@@ -22,7 +33,7 @@ void CameraSystem2D::Update(float dt)
     // Find the first camera flagged as main
     for (EntityID e : entities)
     {
-        Camera2D* c = m_ecsRef->GetComponent<Camera2D>(e);
+        Camera2D* c = cameraSet->GetData(e);
         if (c && c->isMain)
         {
             mainCamEntity = e;
@@ -30,18 +41,18 @@ void CameraSystem2D::Update(float dt)
         }
     }
 
-    if (mainCamEntity == INVALID_ENTITY && !entities.empty())
+    if (mainCamEntity == INVALID_ENTITY)
         mainCamEntity = *entities.begin();
 
     // Update and register / unregister
     if (mainCamEntity != INVALID_ENTITY)
     {
-        Camera2D* c = m_ecsRef->GetComponent<Camera2D>(mainCamEntity);
+        Camera2D* c = cameraSet->GetData(mainCamEntity);
 
         // Update camera state before clamping offset
         c->SetViewportSize(windowWidth, windowHeight);
 
-        if (WorldTransform2D* t = m_ecsRef->GetComponent<WorldTransform2D>(mainCamEntity))
+        if (WorldTransform2D* t = worldTransformSet->GetData(mainCamEntity))
             c->SetOffset(t->position);
 
         // Register this as main camera

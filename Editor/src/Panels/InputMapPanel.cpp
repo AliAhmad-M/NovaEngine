@@ -143,7 +143,7 @@ const InputMapPanel::KeyEntry InputMapPanel::s_keys[] =
 };
 
 
-InputMapPanel::InputMapPanel(EditorContext* ctx) : m_ctx(ctx)
+InputMapPanel::InputMapPanel(Context* ctx) : m_ctx(ctx)
 {
     m_inputMap = Services::Fetch<InputMap>();
 }

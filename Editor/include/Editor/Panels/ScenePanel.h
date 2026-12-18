@@ -42,7 +42,7 @@ namespace Nova::Editor
          * @brief Constructs the scene panel.
          * @param ctx Editor context shared across panels.
          */
-        ScenePanel(EditorContext* ctx);
+        ScenePanel(Context* ctx);
         /**
          * @brief Destroys the scene panel and releases GPU resources.
          */
@@ -177,6 +177,11 @@ namespace Nova::Editor
          */
         int GetActiveTabIndex() const { return m_activeTab; }
         /**
+         * @brief Gets the pending tab index queued for selection.
+         * @return Pending tab index, or -1 when none is queued.
+         */
+        int GetPendingTabIndex() const { return m_tabToSelect; }
+        /**
          * @brief Sets the active scene tab by index.
          * @param index Tab index to activate.
          */
@@ -298,7 +303,7 @@ namespace Nova::Editor
         int  m_pendingClose = -1;
         bool m_openClosePopup = false;
 
-        EditorContext* m_ctxRef = nullptr;
+        Context* m_ctxRef = nullptr;
 
         ImGuiWindowFlags      m_windowFlags = 0;
         std::vector<SceneTab> m_sceneTabs;

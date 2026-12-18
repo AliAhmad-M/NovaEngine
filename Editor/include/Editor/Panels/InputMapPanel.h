@@ -19,7 +19,7 @@ namespace Nova::Editor
          * @brief Constructs the input map panel.
          * @param ctx Editor context shared across panels.
          */
-        explicit InputMapPanel(EditorContext* ctx);
+        explicit InputMapPanel(Context* ctx);
         /**
          * @brief Draws the input map panel.
          * @param open Whether the panel window remains open.
@@ -89,7 +89,7 @@ namespace Nova::Editor
          */
         int         nameToGlfwKey(const char* name) const;
 
-        EditorContext* m_ctx = nullptr;
+        Context* m_ctx = nullptr;
         ProjectSettings* m_settings = nullptr;
         ImGuiWindowFlags m_windowFlags = 0;
         InputMap* m_inputMap = nullptr;

@@ -8,6 +8,11 @@
 
 namespace Nova
 {
+    struct Transform2D;
+    struct WorldTransform2D;
+    struct Parent;
+    struct RigidBody2D;
+
     /**
      * @brief Computes world transforms for 2D entities with hierarchy support.
      */
@@ -65,7 +70,11 @@ namespace Nova
          * @param depth Parameter value.
          */
         
-        void Resolve(EntityID entity, unsigned int depth);
+        void Resolve(EntityID entity, unsigned int depth,
+            SparseSet<Transform2D>* transformSet,
+            SparseSet<WorldTransform2D>* worldTransformSet,
+            SparseSet<Parent>* parentSet,
+            SparseSet<RigidBody2D>* rigidBodySet);
         
         /**
          * @brief Executes the WarnOnce operation.

@@ -139,6 +139,9 @@ namespace Nova::Editor
         bool m_resetLayoutRequested = false;
         bool m_focusAssetBrowserOnce = false;
         bool m_projectOpening = false;
+        bool m_waitingForStartupLogsClear = false;
+        int  m_startupTargetTab = -1;
+        int  m_startupWaitFrames = 0;
         bool m_openSceneRequested = false;
         bool m_showInputMap = false;
         bool m_showPhysicsSettings = false;
@@ -156,7 +159,7 @@ namespace Nova::Editor
         GLFWwindow* m_nativeWindow = nullptr;
 
         Engine m_runtime;
-        EditorContext m_ctx;
+        Context m_ctx;
 
         ProjectManager m_projects;
         ProjectSettings m_settings;

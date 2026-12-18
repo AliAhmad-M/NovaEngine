@@ -51,6 +51,11 @@ namespace Nova
         void Init();
 
         /**
+         * @brief Releases OpenGL resources owned by the renderer.
+         */
+        void Shutdown();
+
+        /**
          * @brief Begins a new render frame with the given projection matrix.
          * @param projection Projection matrix (e.g. orthographic).
          */
@@ -86,8 +91,18 @@ namespace Nova
          * @param texture OpenGL texture ID shared by all instances.
          * @param instances Pointer to the first instance in the group.
          * @param count Number of instances to submit.
+         * @param flushImmediately If true, streams directly to the GPU without copying into the internal batch buffer.
          */
-        void SubmitBatch(GLuint texture, const SpriteInstance* instances, size_t count);
+        void SubmitBatch(GLuint texture, const SpriteInstance* instances, size_t count, bool flushImmediately = false);
+
+        /**
+         * @brief Streams multiple disjoint spans of sprites sharing one texture directly to the GPU.
+         * @param texture OpenGL texture ID shared by all spans.
+         * @param arrays Array of pointers to per-span SpriteInstance buffers.
+         * @param counts Array of instance counts corresponding to each span.
+         * @param arrayCount Number of spans in arrays/counts.
+         */
+        void SubmitMultiBatch(GLuint texture, const SpriteInstance* const* arrays, const size_t* counts, size_t arrayCount);
 
         /**
          * @brief Draws a rectangle, either filled or as a wireframe outline.
@@ -129,9 +144,14 @@ namespace Nova
         void Flush();
 
     private:
-        GLuint m_vao = 0;
+        static constexpr size_t BUFFER_COUNT = 3;
+        static constexpr size_t MAX_QUADS = 32768;
+
+        GLuint m_vaos[BUFFER_COUNT]{};
+        GLuint m_instanceVBOs[BUFFER_COUNT]{};
+        size_t m_bufferIndex = 0;
+
         GLuint m_quadVBO = 0;
-        GLuint m_instanceVBO = 0;
         GLuint m_ibo = 0;
 
         GLuint m_shader = 0;
@@ -140,7 +160,6 @@ namespace Nova
         GLint m_projLoc = -1;
 
         std::vector<SpriteInstance> m_instanceBatch;
-        static const size_t MAX_QUADS = 2000;
 
         /**
          * @brief Creates and compiles OpenGL shader programs.
@@ -150,9 +169,20 @@ namespace Nova
          */
         GLuint createShaderProgram(const char* vertexSrc, const char* fragmentSrc);
 
-		/**
-		 * @brief Pushes a single quad into the instance batch.
-		 */
+        /**
+         * @brief Uploads a contiguous slice of instances (<= MAX_QUADS) and issues an instanced draw call.
+         *        Assumes shader and texture are already bound.
+         */
+        void drawChunkBound(const SpriteInstance* data, size_t count);
+
+        /**
+         * @brief Binds shader/texture once and streams arbitrary count of instances in MAX_QUADS chunks.
+         */
+        void uploadAndDrawChunks(GLuint texture, const SpriteInstance* data, size_t count);
+
+        /**
+         * @brief Pushes a single quad into the instance batch.
+         */
         void pushQuad(GLuint texture, Vector2 pos, Vector2 size, float rotation,
             float tx, float ty, float tw, float th, const Color& color, float depth);
     };

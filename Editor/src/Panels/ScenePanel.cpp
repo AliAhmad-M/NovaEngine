@@ -1044,7 +1044,7 @@ bool ScenePanel::resolveSceneCamera(Vector2& outPos, float& outZoom)
     return outZoom > 0.0f && std::isfinite(outZoom);
 }
 
-ScenePanel::ScenePanel(EditorContext* ctx)
+ScenePanel::ScenePanel(Context* ctx)
     : m_ctxRef(ctx)
 {
     m_editorCamera.isMain = true;

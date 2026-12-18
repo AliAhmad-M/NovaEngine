@@ -2,7 +2,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-#include <nlohmann/json.hpp>
+#include <Core/Utilities/Json.h>
 
 namespace Nova::Editor
 {
@@ -95,7 +95,7 @@ namespace Nova::Editor
 
     private:
         std::filesystem::path m_path;
-        nlohmann::json m_extra = nlohmann::json::object();
+        Nova::Json m_extra = Nova::Json::Object();
         std::vector<InputBindingSetting> m_input;
         PhysicsSettings m_physics;
         WindowSettings  m_window;

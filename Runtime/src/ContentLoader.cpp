@@ -57,6 +57,39 @@ std::string ContentLoader::GetFontPath(const Font* font)
 	return empty;
 }
 
+Json* ContentLoader::LoadJson(const std::string& path, bool forceReload)
+{
+    auto it = m_jsons.find(path);
+    if (!forceReload && it != m_jsons.end())
+        return &it->second;
+
+    Json json;
+    if (!json.LoadFromFile(path))
+        return nullptr;
+
+    if (it != m_jsons.end())
+    {
+        it->second = std::move(json);
+        return &it->second;
+    }
+
+    auto [inserted, _] = m_jsons.emplace(path, std::move(json));
+    return &inserted->second;
+}
+
+std::string ContentLoader::GetJsonPath(const Json* json)
+{
+    static std::string empty;
+
+    if (!json)
+        return empty;
+
+    for (const auto& pair : m_jsons)
+        if (&pair.second == json) return pair.first;
+
+    return empty;
+}
+
 void ContentLoader::Cleanup()
 {
     // Clear all textures
@@ -64,4 +97,8 @@ void ContentLoader::Cleanup()
 
     // Clear all fonts
     for (auto& pair : m_fonts) pair.second.Destroy();
+
+    // Clear all JSON documents
+    for (auto& pair : m_jsons) pair.second.Destroy();
+    m_jsons.clear();
 }

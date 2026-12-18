@@ -3,14 +3,13 @@
 #include <Core/ECS/ECS.h>
 #include <Core/Services.h>
 #include <Core/Components.h>
+#include <Core/Utilities/Json.h>
 #include <Graphics/Texture.h>
 #include <Graphics/Components.h>
 #include <Physics/Components.h>
 #include <World/Components.h>
 #include <Runtime/ContentLoader.h>
 
-#include <nlohmann/json.hpp>
-#include <fstream>
 #include <cstdio>
 #include <cmath>
 #include <array>
@@ -23,31 +22,31 @@ static ContentLoader* s_contentLoader;
 
 namespace
 {
-    nlohmann::json Vec2ToJson(const Vector2& v)
+    Json Vec2ToJson(const Vector2& v)
     {
-        return nlohmann::json{ {"x", v.x}, {"y", v.y} };
+        return Json::Object({ {"x", v.x}, {"y", v.y} });
     }
 
-    nlohmann::json SerializeBehaviorScript(const BehaviorScript& bs)
+    Json SerializeBehaviorScript(const BehaviorScript& bs)
     {
-        nlohmann::json j;
+        Json j = Json::Object();
         j["scriptPath"] = bs.scriptPath;
         j["behaviorName"] = bs.behaviorName;
         return j;
     }
 
-    nlohmann::json SerializeTransform2D(const Transform2D& t)
+    Json SerializeTransform2D(const Transform2D& t)
     {
-        nlohmann::json j;
+        Json j = Json::Object();
         j["position"] = Vec2ToJson(t.position);
         j["rotation"] = t.rotation;
         j["scale"] = Vec2ToJson(t.scale);
         return j;
     }
 
-    nlohmann::json SerializeSprite2D(const Sprite2D& s)
+    Json SerializeSprite2D(const Sprite2D& s)
     {
-        nlohmann::json j;
+        Json j = Json::Object();
 
         // Get texture path
         j["texturePath"] = s_contentLoader->GetTexturePath(s.texture);
@@ -62,14 +61,13 @@ namespace
         j["applyYSort"] = s.applyYSort;
         j["currentAnimation"] = s.GetAnimation();
 
-        nlohmann::json anims = nlohmann::json::object();
+        Json anims = Json::Object();
         for (const auto& [name, data] : s.animations)
         {
-            anims[name] = nlohmann::json
-            {
+            anims[name] = Json::Object({
                 {"frames", data.frames},
                 {"speed",  data.speed}
-            };
+            });
         }
         j["animations"] = anims;
 
@@ -91,9 +89,9 @@ namespace
         }
     }
 
-    nlohmann::json SerializeRigidBody2D(const RigidBody2D& rb)
+    Json SerializeRigidBody2D(const RigidBody2D& rb)
     {
-        nlohmann::json j;
+        Json j = Json::Object();
         j["shape"] = ShapeToString(rb.GetShape());
         j["centerOffset"] = Vec2ToJson(rb.centerOffset);
 
@@ -122,63 +120,51 @@ namespace
         return j;
     }
 
-    // Helper to encode possibly-infinite boundary floats as JSON. nlohmann::json
+    // Helper to encode possibly-infinite boundary floats as JSON. Standard JSON
     // cannot represent INFINITY/-INFINITY (they're not valid JSON numbers), so
     // they're stored as sentinel strings and translated back on load.
-    nlohmann::json BoundaryValueToJson(float v)
+    Json BoundaryValueToJson(float v)
     {
         if (std::isinf(v))
-            return v > 0.0f ? "inf" : "-inf";
-        return v;
+            return v > 0.0f ? Json("inf") : Json("-inf");
+        return Json(v);
     }
 
-    float BoundaryValueFromJson(const nlohmann::json& j)
+    Json SerializeCamera2D(const Camera2D& c)
     {
-        if (j.is_string())
-        {
-            const std::string& s = j.get_ref<const std::string&>();
-            if (s == "inf") return INFINITY;
-            if (s == "-inf") return -INFINITY;
-            return 0.0f;
-        }
-        return j.get<float>();
-    }
-
-    nlohmann::json SerializeCamera2D(const Camera2D& c)
-    {
-        nlohmann::json j;
+        Json j = Json::Object();
         j["isMainCamera"] = c.isMain;
         j["zoom"] = c.GetZoom();
 
         std::array<float, 4> boundaries = c.GetBoundaries();
-        j["boundaries"] = nlohmann::json{
+        j["boundaries"] = Json::Object({
             {"left",  BoundaryValueToJson(boundaries[0])},
             {"right", BoundaryValueToJson(boundaries[1])},
             {"up",    BoundaryValueToJson(boundaries[2])},
             {"down",  BoundaryValueToJson(boundaries[3])}
-        };
+        });
 
         j["offset"] = Vec2ToJson(c.GetOffset());
 
         return j;
     }
 
-    nlohmann::json SerializeTilemap2D(const Tilemap2D& tm)
+    Json SerializeTilemap2D(const Tilemap2D& tm)
     {
-        nlohmann::json j;
+        Json j = Json::Object();
         j["mapPath"] = tm.GetSourceMapPath();
         j["tileWidth"] = tm.GetTileWidth();
         j["tileHeight"] = tm.GetTileHeight();
         j["collisionLayer"] = tm.collisionLayer;
         j["collisionGids"] = tm.collisionGids;
 
-        nlohmann::json tilesets = nlohmann::json::array();
+        Json tilesets = Json::Array();
         for (const TilesetSource2D& src : tm.GetTilesetSources())
         {
-            tilesets.push_back({
+            tilesets.PushBack(Json::Object({
                 {"texturePath", src.texturePath},
                 {"firstgid", src.firstgid}
-                });
+            }));
         }
 
         j["tilesets"] = tilesets;
@@ -194,21 +180,20 @@ SceneSerializer::SceneSerializer()
 
 bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& filePath)
 {
-
-    nlohmann::json root;
+    Json root = Json::Object();
     root["version"] = 1;
     root["name"] = scene.GetName();
 
-    nlohmann::json entitiesArray = nlohmann::json::array();
+    Json entitiesArray = Json::Array();
 
     for (const SceneEntity& sceneEntity : scene.GetEntities())
     {
-        nlohmann::json entityJson;
+        Json entityJson = Json::Object();
         entityJson["id"] = sceneEntity.id;
         entityJson["name"] = sceneEntity.name;
         entityJson["parentId"] = sceneEntity.parentId;
 
-        nlohmann::json components = nlohmann::json::object();
+        Json components = Json::Object();
 
         // Add one block per known component type
         if (s_ecs->HasComponent<BehaviorScript>(sceneEntity.id))
@@ -242,11 +227,11 @@ bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& file
             components["Tilemap2D"] = SerializeTilemap2D(*s_ecs->GetComponent<Tilemap2D>(sceneEntity.id));
         }
 
-        entityJson["components"] = components;
-        entitiesArray.push_back(std::move(entityJson));
+        entityJson["components"] = std::move(components);
+        entitiesArray.PushBack(std::move(entityJson));
     }
 
-    root["entities"] = entitiesArray;
+    root["entities"] = std::move(entitiesArray);
 
     // Ensure parent directories exist
     std::error_code ec;
@@ -258,13 +243,11 @@ bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& file
         return false;
     }
 
-    std::ofstream out(filePath);
-    if (!out.is_open())
+    if (!root.SaveToFile(filePath.string(), 4))
     {
         Debug::LogError("Failed to open '%s' for writing\n", filePath.string().c_str());
         return false;
     }
 
-    out << root.dump(4);
     return true;
 }

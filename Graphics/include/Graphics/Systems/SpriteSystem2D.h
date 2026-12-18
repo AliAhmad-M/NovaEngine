@@ -44,48 +44,50 @@ namespace Nova
          */
         void OnAllEntitiesRemoved() override;
 
+        /**
+         * @brief Sets the viewport dimensions used for frustum culling (0 falls back to window size).
+         * @param width Viewport width in projection space.
+         * @param height Viewport height in projection space.
+         */
+        void SetViewportSize(int width, int height)
+        {
+            m_viewportWidth = width;
+            m_viewportHeight = height;
+        }
+
         // Flag to toggle Y sort
         bool enableYSort = false;
 
     private:
-        /**
-         * @brief Executes the sortRenderingOrder operation.
-         */
-        void sortRenderingOrder();
+        struct alignas(64) WorkerBatch
+        {
+            std::vector<SpriteInstance> instances;
+            std::vector<uint32_t>       bucketOf;
+            std::vector<GLuint>         bucketTex;
+            std::vector<uint32_t>       bucketCounts;
+            std::vector<uint32_t>       localToGlobalBucket;
+            std::vector<uint32_t>       localBucketCursor;
+        };
 
-        /**
-         * @brief Returns the getGlobalYSortOrigin.
-         * @param transform Parameter value.
-         * @param sprite Parameter value.
-         * @return Result value.
-         */
-        float getGlobalYSortOrigin(WorldTransform2D* transform, Sprite2D* sprite);
+        Window* m_windowRef = nullptr;
+        Renderer* m_rendererRef = nullptr;
+        Camera2D* m_camera2DRef = nullptr;
+        ECS* m_ecsRef = nullptr;
+        ThreadPool* m_threadPoolRef = nullptr;
 
-        Window* m_windowRef;
-        Renderer* m_rendererRef;
-        Camera2D* m_camera2DRef;
-        ECS* m_ecsRef;
+        int m_viewportWidth = 0;
+        int m_viewportHeight = 0;
 
         std::vector<EntityID>       m_entities;
-        std::vector<SpriteInstance> m_instances; 
+        std::vector<uint32_t>       m_entityToIndex;
+
+        std::vector<WorkerBatch>    m_workerBatches;
         std::vector<SpriteInstance> m_sorted;
-        std::vector<uint32_t>       m_bucketOf;
         std::vector<GLuint>         m_bucketTex;
         std::vector<uint32_t>       m_bucketStart;
         std::vector<uint32_t>       m_bucketCursor;
-
-        /**
-         * @brief Groups sprite instances by texture for batched rendering.
-         */
-        struct TextureBucket
-        {
-            GLuint texture = 0;
-            std::vector<SpriteInstance> instances;
-        };
-
-        ThreadPool m_threadPool;
-        std::vector<std::vector<TextureBucket>> m_threadBuckets;
-
+        std::vector<const SpriteInstance*> m_submitPtrs;
+        std::vector<size_t>         m_submitCounts;
     };
 }
 

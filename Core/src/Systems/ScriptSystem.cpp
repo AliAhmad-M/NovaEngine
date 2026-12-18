@@ -5,16 +5,19 @@
 
 using namespace Nova;
 
-ScriptSystem::ScriptSystem() 
+ScriptSystem::ScriptSystem()
 {
     m_ecsRef = Services::Fetch<ECS>();
 }
 
 void ScriptSystem::Update(float dt)
 {
+    if (entities.empty()) return;
+
+    auto* behaviorSet = m_ecsRef->GetComponentSparseSet<BehaviorScript>();
     for (EntityID entity : entities)
     {
-        BehaviorScript* bs = m_ecsRef->GetComponent<BehaviorScript>(entity);
+        BehaviorScript* bs = behaviorSet->GetData(entity);
         if (!bs || !bs->instance) continue;
 
         if (!bs->started)
@@ -54,9 +57,12 @@ void ScriptSystem::OnEntityRemoved(EntityID e)
 
 void ScriptSystem::OnAllEntitiesRemoved()
 {
+    if (entities.empty()) return;
+
+    auto* behaviorSet = m_ecsRef->GetComponentSparseSet<BehaviorScript>();
     for (EntityID e : entities)
     {
-        BehaviorScript* bs = m_ecsRef->GetComponent<BehaviorScript>(e);
+        BehaviorScript* bs = behaviorSet->GetData(e);
         if (bs && bs->instance && bs->started)
             bs->instance->OnDestroy();
     }

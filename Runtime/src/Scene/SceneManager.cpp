@@ -12,3 +12,12 @@ void SceneManager::ChangeScene(const std::string& path)
     }
     m_currentScenePath = path;
 }
+
+void SceneManager::ApplyPendingScene() 
+{
+    if (m_pendingScene.empty()) return;
+
+    std::string path = std::move(m_pendingScene);
+    m_pendingScene.clear();
+    ChangeScene(path);
+}

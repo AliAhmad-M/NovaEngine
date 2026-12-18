@@ -131,6 +131,50 @@ void Renderer::pushQuad(GLuint texture, Vector2 pos, Vector2 size, float rotatio
 }
 
 
+void Renderer::Shutdown()
+{
+    if (m_shader != 0)
+    {
+        glDeleteProgram(m_shader);
+        m_shader = 0;
+    }
+
+    for (size_t i = 0; i < BUFFER_COUNT; ++i)
+    {
+        if (m_vaos[i] != 0)
+        {
+            glDeleteVertexArrays(1, &m_vaos[i]);
+            m_vaos[i] = 0;
+        }
+        if (m_instanceVBOs[i] != 0)
+        {
+            glDeleteBuffers(1, &m_instanceVBOs[i]);
+            m_instanceVBOs[i] = 0;
+        }
+    }
+
+    if (m_quadVBO != 0)
+    {
+        glDeleteBuffers(1, &m_quadVBO);
+        m_quadVBO = 0;
+    }
+    if (m_ibo != 0)
+    {
+        glDeleteBuffers(1, &m_ibo);
+        m_ibo = 0;
+    }
+    if (m_whiteTexture != 0)
+    {
+        glDeleteTextures(1, &m_whiteTexture);
+        m_whiteTexture = 0;
+    }
+
+    m_currentTexture = 0;
+    m_projLoc = -1;
+    m_bufferIndex = 0;
+    m_instanceBatch.clear();
+}
+
 void Renderer::Init()
 {
     // Unit quad
@@ -161,18 +205,28 @@ void Renderer::Init()
 
         void main()
         {
-            vec2 local = (aQuadPos - vec2(0.5)) * aSize;
+            vec2 worldPos;
+            if (aRotation == 0.0)
+            {
+                worldPos = aPos + aQuadPos * aSize;
+            }
+            else
+            {
+                vec2 halfSize = aSize * 0.5;
+                vec2 local = (aQuadPos - vec2(0.5)) * aSize;
 
-            float rad = radians(aRotation);
-            float c = cos(rad);
-            float s = sin(rad);
+                float rad = radians(aRotation);
+                float c = cos(rad);
+                float s = sin(rad);
 
-            vec2 rotated = vec2(
-                local.x * c - local.y * s,
-                local.x * s + local.y * c
-            );
+                vec2 rotated = vec2(
+                    local.x * c - local.y * s,
+                    local.x * s + local.y * c
+                );
 
-            vec2 worldPos = rotated + aPos + (aSize * 0.5);
+                worldPos = rotated + aPos + halfSize;
+            }
+
             gl_Position = uProj * vec4(worldPos, aDepth, 1.0);
 
             vTex = aUvRect.xy + aQuadPos * aUvRect.zw;
@@ -197,19 +251,8 @@ void Renderer::Init()
         }
     )GLSL";
 
-    // Avoid leaking resources
-    if (m_shader != 0)
-        glDeleteProgram(m_shader);
-    if (m_vao != 0)
-        glDeleteVertexArrays(1, &m_vao);
-    if (m_quadVBO != 0)
-        glDeleteBuffers(1, &m_quadVBO);
-    if (m_instanceVBO != 0)
-        glDeleteBuffers(1, &m_instanceVBO);
-    if (m_ibo != 0)
-        glDeleteBuffers(1, &m_ibo);
-    if (m_whiteTexture != 0)
-        glDeleteTextures(1, &m_whiteTexture);
+    // Avoid leaking resources on re-init
+    Shutdown();
 
     m_shader = createShaderProgram(vertexShader, fragmentShader);
     if (m_shader == 0)
@@ -218,66 +261,76 @@ void Renderer::Init()
         return;
     }
 
-    m_instanceBatch.clear();
     m_instanceBatch.reserve(MAX_QUADS);
 
-    glGenVertexArrays(1, &m_vao);
     glGenBuffers(1, &m_quadVBO);
-    glGenBuffers(1, &m_instanceVBO);
     glGenBuffers(1, &m_ibo);
+    glGenVertexArrays(static_cast<GLsizei>(BUFFER_COUNT), m_vaos);
+    glGenBuffers(static_cast<GLsizei>(BUFFER_COUNT), m_instanceVBOs);
 
-    glBindVertexArray(m_vao);
-
-    // Per vertex quad positions
+    // Upload shared unit quad geometry once
     glBindBuffer(GL_ARRAY_BUFFER, m_quadVBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), quadVertices, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
 
-    // Static index data
+    // Upload shared index buffer once
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ibo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
-    // Allocate the instance VBO once; each flush updates this storage
-    glBindBuffer(GL_ARRAY_BUFFER, m_instanceVBO);
-    glBufferData(
-        GL_ARRAY_BUFFER,
-        static_cast<GLsizeiptr>(MAX_QUADS * sizeof(SpriteInstance)),
-        nullptr,
-        GL_STREAM_DRAW
-    );
+    // Set up round-robin VAO + instance VBO ring
+    for (size_t i = 0; i < BUFFER_COUNT; ++i)
+    {
+        glBindVertexArray(m_vaos[i]);
 
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-        reinterpret_cast<void*>(offsetof(SpriteInstance, position)));
-    glVertexAttribDivisor(1, 1);
+        // Per-vertex quad positions
+        glBindBuffer(GL_ARRAY_BUFFER, m_quadVBO);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
 
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-        reinterpret_cast<void*>(offsetof(SpriteInstance, size)));
-    glVertexAttribDivisor(2, 1);
+        // Shared static index buffer
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ibo);
 
-    // UV rectangle: four float values; negative extents support flipped sprites
-    glEnableVertexAttribArray(3);
-    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-        reinterpret_cast<void*>(offsetof(SpriteInstance, u)));
-    glVertexAttribDivisor(3, 1);
+        // Allocate the instance VBO once; each flush streams into this storage
+        glBindBuffer(GL_ARRAY_BUFFER, m_instanceVBOs[i]);
+        glBufferData(
+            GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(MAX_QUADS * sizeof(SpriteInstance)),
+            nullptr,
+            GL_STREAM_DRAW
+        );
 
-    // Packed RGBA color: four normalized 8-bit channels
-    glEnableVertexAttribArray(4);
-    glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(SpriteInstance),
-        reinterpret_cast<void*>(offsetof(SpriteInstance, color)));
-    glVertexAttribDivisor(4, 1);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
+            reinterpret_cast<void*>(offsetof(SpriteInstance, position)));
+        glVertexAttribDivisor(1, 1);
 
-    glEnableVertexAttribArray(5);
-    glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-        reinterpret_cast<void*>(offsetof(SpriteInstance, rotation)));
-    glVertexAttribDivisor(5, 1);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
+            reinterpret_cast<void*>(offsetof(SpriteInstance, size)));
+        glVertexAttribDivisor(2, 1);
 
-    glEnableVertexAttribArray(6);
-    glVertexAttribPointer(6, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-        reinterpret_cast<void*>(offsetof(SpriteInstance, depth)));
-    glVertexAttribDivisor(6, 1);
+        // UV rectangle: four float values; negative extents support flipped sprites
+        glEnableVertexAttribArray(3);
+        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
+            reinterpret_cast<void*>(offsetof(SpriteInstance, u)));
+        glVertexAttribDivisor(3, 1);
+
+        // Packed RGBA color: four normalized 8-bit channels
+        glEnableVertexAttribArray(4);
+        glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(SpriteInstance),
+            reinterpret_cast<void*>(offsetof(SpriteInstance, color)));
+        glVertexAttribDivisor(4, 1);
+
+        glEnableVertexAttribArray(5);
+        glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
+            reinterpret_cast<void*>(offsetof(SpriteInstance, rotation)));
+        glVertexAttribDivisor(5, 1);
+
+        glEnableVertexAttribArray(6);
+        glVertexAttribPointer(6, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
+            reinterpret_cast<void*>(offsetof(SpriteInstance, depth)));
+        glVertexAttribDivisor(6, 1);
+    }
 
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -318,7 +371,7 @@ void Renderer::Begin(const Matrix4x4& projection)
         glUniformMatrix4fv(m_projLoc, 1, GL_FALSE, &projection.m11);
 }
 
-void Renderer::SubmitBatch(GLuint texture, const SpriteInstance* instances, size_t count)
+void Renderer::SubmitBatch(GLuint texture, const SpriteInstance* instances, size_t count, bool flushImmediately)
 {
     if (m_shader == 0 || instances == nullptr || count == 0)
         return;
@@ -333,21 +386,182 @@ void Renderer::SubmitBatch(GLuint texture, const SpriteInstance* instances, size
     m_currentTexture = texture;
 
     size_t offset = 0;
-    while (offset < count)
+
+    // If we already have queued quads of the same texture, fill up to MAX_QUADS first
+    if (!m_instanceBatch.empty())
     {
-        if (m_instanceBatch.size() == MAX_QUADS)
-            Flush();
-
         const size_t available = MAX_QUADS - m_instanceBatch.size();
-        const size_t chunkSize = std::min(available, count - offset);
+        const size_t fillCount = std::min(available, count);
+        m_instanceBatch.insert(
+            m_instanceBatch.end(),
+            instances,
+            instances + fillCount
+        );
+        offset += fillCount;
 
+        if (m_instanceBatch.size() == MAX_QUADS || (flushImmediately && offset == count))
+            Flush();
+    }
+
+    if (offset >= count)
+        return;
+
+    // m_instanceBatch is now empty: stream directly to GPU if flushing or if >= MAX_QUADS
+    const size_t remaining = count - offset;
+    if (flushImmediately)
+    {
+        uploadAndDrawChunks(texture, instances + offset, remaining);
+        return;
+    }
+
+    // Stream any full MAX_QUADS chunks directly without copying into m_instanceBatch
+    const size_t fullChunksCount = (remaining / MAX_QUADS) * MAX_QUADS;
+    if (fullChunksCount > 0)
+    {
+        uploadAndDrawChunks(texture, instances + offset, fullChunksCount);
+        offset += fullChunksCount;
+    }
+
+    // Buffer the small tail so subsequent calls with the same texture can coalesce
+    if (offset < count)
+    {
+        m_currentTexture = texture;
         m_instanceBatch.insert(
             m_instanceBatch.end(),
             instances + offset,
-            instances + offset + chunkSize
+            instances + count
+        );
+    }
+}
+
+void Renderer::SubmitMultiBatch(GLuint texture, const SpriteInstance* const* arrays, const size_t* counts, size_t arrayCount)
+{
+    if (m_shader == 0 || arrays == nullptr || counts == nullptr || arrayCount == 0)
+        return;
+
+    if (texture == 0)
+        texture = m_whiteTexture;
+
+    size_t totalCount = 0;
+    for (size_t i = 0; i < arrayCount; ++i)
+    {
+        if (arrays[i] != nullptr)
+            totalCount += counts[i];
+    }
+
+    if (totalCount == 0)
+        return;
+
+    if (!m_instanceBatch.empty())
+        Flush();
+
+    // Small total batches can just coalesce into m_instanceBatch for subsequent draws (e.g. scripts)
+    if (totalCount < 256)
+    {
+        m_currentTexture = texture;
+        for (size_t i = 0; i < arrayCount; ++i)
+        {
+            if (arrays[i] != nullptr && counts[i] > 0)
+            {
+                m_instanceBatch.insert(
+                    m_instanceBatch.end(),
+                    arrays[i],
+                    arrays[i] + counts[i]
+                );
+            }
+        }
+        return;
+    }
+
+    glUseProgram(m_shader);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+
+    size_t arrIdx = 0;
+    size_t arrOff = 0;
+    size_t remaining = totalCount;
+
+    while (remaining > 0)
+    {
+        const size_t chunkCount = std::min(remaining, MAX_QUADS);
+        const size_t byteSize = chunkCount * sizeof(SpriteInstance);
+
+        const size_t slot = m_bufferIndex;
+        m_bufferIndex = (m_bufferIndex + 1) % BUFFER_COUNT;
+
+        glBindVertexArray(m_vaos[slot]);
+        glBindBuffer(GL_ARRAY_BUFFER, m_instanceVBOs[slot]);
+
+        void* destination = glMapBufferRange(
+            GL_ARRAY_BUFFER,
+            0,
+            static_cast<GLsizeiptr>(byteSize),
+            GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT
         );
 
-        offset += chunkSize;
+        if (destination != nullptr)
+        {
+            auto* dst = static_cast<SpriteInstance*>(destination);
+            size_t copied = 0;
+            while (copied < chunkCount)
+            {
+                while (arrIdx < arrayCount && (arrays[arrIdx] == nullptr || arrOff >= counts[arrIdx]))
+                {
+                    ++arrIdx;
+                    arrOff = 0;
+                }
+                const size_t take = std::min(chunkCount - copied, counts[arrIdx] - arrOff);
+                std::memcpy(dst + copied, arrays[arrIdx] + arrOff, take * sizeof(SpriteInstance));
+                arrOff += take;
+                copied += take;
+            }
+
+            if (glUnmapBuffer(GL_ARRAY_BUFFER) != GL_TRUE)
+            {
+                std::cerr << "Renderer::SubmitMultiBatch: instance VBO contents became invalid.\n";
+                return;
+            }
+        }
+        else
+        {
+            // Fallback path via m_instanceBatch + glBufferSubData
+            m_instanceBatch.clear();
+            size_t copied = 0;
+            while (copied < chunkCount)
+            {
+                while (arrIdx < arrayCount && (arrays[arrIdx] == nullptr || arrOff >= counts[arrIdx]))
+                {
+                    ++arrIdx;
+                    arrOff = 0;
+                }
+                const size_t take = std::min(chunkCount - copied, counts[arrIdx] - arrOff);
+                m_instanceBatch.insert(
+                    m_instanceBatch.end(),
+                    arrays[arrIdx] + arrOff,
+                    arrays[arrIdx] + arrOff + take
+                );
+                arrOff += take;
+                copied += take;
+            }
+
+            glBufferSubData(
+                GL_ARRAY_BUFFER,
+                0,
+                static_cast<GLsizeiptr>(byteSize),
+                m_instanceBatch.data()
+            );
+            m_instanceBatch.clear();
+        }
+
+        glDrawElementsInstanced(
+            GL_TRIANGLES,
+            6,
+            GL_UNSIGNED_INT,
+            nullptr,
+            static_cast<GLsizei>(chunkCount)
+        );
+
+        remaining -= chunkCount;
     }
 }
 
@@ -422,16 +636,16 @@ void Renderer::DrawCircle(Vector2 center, float radius, const Color& color,
         return;
 
     const float angleStep = (2.0f * PI) / static_cast<float>(segments);
+    const float halfStep = angleStep * 0.5f;
+    const float chordLength = 2.0f * radius * std::sin(halfStep);
+    const float midpointDistance = radius * std::cos(halfStep);
+    const float radToDeg = 180.0f / PI;
+
+    Vector2 p1 = { center.x + radius, center.y };
 
     for (int i = 0; i < segments; ++i)
     {
-        const float angle = static_cast<float>(i) * angleStep;
         const float nextAngle = static_cast<float>(i + 1) * angleStep;
-
-        const Vector2 p1 = {
-            center.x + std::cos(angle) * radius,
-            center.y + std::sin(angle) * radius
-        };
         const Vector2 p2 = {
             center.x + std::cos(nextAngle) * radius,
             center.y + std::sin(nextAngle) * radius
@@ -440,21 +654,14 @@ void Renderer::DrawCircle(Vector2 center, float radius, const Color& color,
         if (outline)
         {
             DrawLine(p1, p2, color, thickness);
+            p1 = p2;
             continue;
         }
 
         // Render each filled wedge as a triangle fan slice represented by a quad
+        const float midAngle = (static_cast<float>(i) + 0.5f) * angleStep;
         const float midX = (p1.x + p2.x) * 0.5f;
         const float midY = (p1.y + p2.y) * 0.5f;
-        const float dx = p2.x - p1.x;
-        const float dy = p2.y - p1.y;
-        const float chordLength = std::sqrt(dx * dx + dy * dy);
-        const float midpointDistance = std::sqrt(
-            (midX - center.x) * (midX - center.x) +
-            (midY - center.y) * (midY - center.y));
-
-        const float renderAngle = std::atan2(midY - center.y, midX - center.x)
-            * (180.0f / PI);
 
         const Vector2 quadPosition = {
             center.x + (midX - center.x) * 0.5f - chordLength * 0.5f,
@@ -462,8 +669,10 @@ void Renderer::DrawCircle(Vector2 center, float radius, const Color& color,
         };
 
         pushQuad(m_whiteTexture, quadPosition,
-            { chordLength, midpointDistance }, renderAngle,
+            { chordLength, midpointDistance }, midAngle * radToDeg,
             0.0f, 0.0f, 1.0f, 1.0f, color, 0.0f);
+
+        p1 = p2;
     }
 }
 
@@ -502,33 +711,28 @@ void Renderer::DrawText(const Font& font, const std::string& text, Vector2 pos,
     }
 }
 
-void Renderer::Flush()
+void Renderer::drawChunkBound(const SpriteInstance* data, size_t count)
 {
-    if (m_instanceBatch.empty() || m_shader == 0 ||
-        m_vao == 0 || m_instanceVBO == 0)
+    if (count == 0 || count > MAX_QUADS ||
+        count > static_cast<size_t>(std::numeric_limits<GLsizei>::max()))
     {
+        std::cerr << "Renderer::drawChunkBound rejected invalid instance count: "
+            << count << '\n';
         return;
     }
 
-    const size_t instanceCount = m_instanceBatch.size();
-    if (instanceCount > MAX_QUADS ||
-        instanceCount > static_cast<size_t>(std::numeric_limits<GLsizei>::max()))
-    {
-        std::cerr << "Renderer::Flush rejected invalid instance count: "
-            << instanceCount << '\n';
-        m_instanceBatch.clear();
+    const size_t slot = m_bufferIndex;
+    m_bufferIndex = (m_bufferIndex + 1) % BUFFER_COUNT;
+
+    if (m_vaos[slot] == 0 || m_instanceVBOs[slot] == 0)
         return;
-    }
 
-    const size_t byteSize = instanceCount * sizeof(SpriteInstance);
+    const size_t byteSize = count * sizeof(SpriteInstance);
 
-    glUseProgram(m_shader);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_currentTexture);
-    glBindVertexArray(m_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m_instanceVBO);
+    glBindVertexArray(m_vaos[slot]);
+    glBindBuffer(GL_ARRAY_BUFFER, m_instanceVBOs[slot]);
 
-    // Update the preallocated VBO without reallocating its storage
+    // Stream into the preallocated ring VBO without stalling the GPU pipeline
     void* destination = glMapBufferRange(
         GL_ARRAY_BUFFER,
         0,
@@ -539,22 +743,20 @@ void Renderer::Flush()
 
     if (destination == nullptr)
     {
-        // Fallback upload still uses the existing allocation
         glBufferSubData(
             GL_ARRAY_BUFFER,
             0,
             static_cast<GLsizeiptr>(byteSize),
-            m_instanceBatch.data()
+            data
         );
     }
     else
     {
-        std::memcpy(destination, m_instanceBatch.data(), byteSize);
+        std::memcpy(destination, data, byteSize);
 
         if (glUnmapBuffer(GL_ARRAY_BUFFER) != GL_TRUE)
         {
-            std::cerr << "Renderer::Flush: instance VBO contents became invalid.\n";
-            m_instanceBatch.clear();
+            std::cerr << "Renderer::drawChunkBound: instance VBO contents became invalid.\n";
             return;
         }
     }
@@ -564,8 +766,33 @@ void Renderer::Flush()
         6,
         GL_UNSIGNED_INT,
         nullptr,
-        static_cast<GLsizei>(instanceCount)
+        static_cast<GLsizei>(count)
     );
+}
 
+void Renderer::uploadAndDrawChunks(GLuint texture, const SpriteInstance* data, size_t count)
+{
+    if (m_shader == 0 || data == nullptr || count == 0)
+        return;
+
+    glUseProgram(m_shader);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+
+    size_t offset = 0;
+    while (offset < count)
+    {
+        const size_t chunkCount = std::min(MAX_QUADS, count - offset);
+        drawChunkBound(data + offset, chunkCount);
+        offset += chunkCount;
+    }
+}
+
+void Renderer::Flush()
+{
+    if (m_instanceBatch.empty() || m_shader == 0)
+        return;
+
+    uploadAndDrawChunks(m_currentTexture, m_instanceBatch.data(), m_instanceBatch.size());
     m_instanceBatch.clear();
 }

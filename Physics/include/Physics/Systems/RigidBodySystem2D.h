@@ -122,11 +122,11 @@ namespace Nova
         /**
 		 * @brief Synchronizes the transform of an entity with its rigid body.
          */
-        void syncFromBox2D();
+        void syncFromBox2D(SparseSet<Transform2D>* transformSet, SparseSet<RigidBody2D>* rigidBodySet);
 
         /**
 		 * @brief Processes the collision contacts and handles collision events.
          */
-        void processContacts();
+        void processContacts(SparseSet<RigidBody2D>* rigidBodySet);
     };
 }

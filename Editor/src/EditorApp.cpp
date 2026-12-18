@@ -27,7 +27,6 @@
 #include <filesystem>
 #include <iterator>
 #include <fstream>
-#include <nlohmann/json.hpp>
 #include <cstring>
 
 using namespace Nova;
@@ -253,6 +252,26 @@ void EditorApp::Run()
         if (m_showInspector)    m_inspectorPanel->Draw();
         if (m_showAssetBrowser) m_assetBrowserPanel->Draw();
         if (m_scenePanel)       m_scenePanel->Draw();
+
+        if (m_waitingForStartupLogsClear)
+        {
+            ++m_startupWaitFrames;
+            const bool sceneReady = !m_scenePanel ||
+                !m_scenePanel->HasOpenScenes() ||
+                (m_startupTargetTab < 0 && m_scenePanel->GetActiveTabIndex() >= 0) ||
+                (m_startupTargetTab >= 0 && m_scenePanel->GetActiveTabIndex() == m_startupTargetTab) ||
+                m_startupWaitFrames >= 5;
+
+            if (sceneReady)
+            {
+                m_waitingForStartupLogsClear = false;
+                m_startupTargetTab = -1;
+                m_startupWaitFrames = 0;
+                if (m_consolePanel)
+                    m_consolePanel->SetSuppressLogs(false);
+            }
+        }
+
         if (m_showConsole)      m_consolePanel->Draw();
 
         if (m_focusAssetBrowserOnce)
@@ -718,6 +737,12 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
         m_scenePanel->FocusBuildOutputOnce();
     }
 
+    if (m_consolePanel)
+        m_consolePanel->SetSuppressLogs(true);
+    m_waitingForStartupLogsClear = true;
+    m_startupTargetTab = m_scenePanel ? m_scenePanel->GetPendingTabIndex() : -1;
+    m_startupWaitFrames = 0;
+
     m_projectOpening = false;
 }
 
@@ -761,6 +786,11 @@ void EditorApp::closeProject()
     m_settings.Clear();
     m_ctx.selectedEntity = -1;
     m_focusAssetBrowserOnce = false;
+    m_waitingForStartupLogsClear = false;
+    m_startupTargetTab = -1;
+    m_startupWaitFrames = 0;
+    if (m_consolePanel)
+        m_consolePanel->SetSuppressLogs(true);
 }
 
 void EditorApp::buildScripts()
@@ -809,7 +839,7 @@ void EditorApp::saveEditorSession()
     const ProjectInfo& p = m_projects.Current();
     std::filesystem::path sessionPath = p.root / ".nova_session.json";
 
-    nlohmann::json session;
+    Json session = Json::Object();
     session["version"] = 1;
 
     const auto openScenePaths = m_scenePanel->GetOpenScenePaths();
@@ -829,11 +859,7 @@ void EditorApp::saveEditorSession()
     session["openScenes"] = scenePaths;
     session["activeTab"] = activeTab;
 
-    std::ofstream out(sessionPath);
-    if (out.is_open())
-    {
-        out << session.dump(2);
-    }
+    session.SaveToFile(sessionPath.string(), 2);
 }
 
 void EditorApp::loadEditorSession()
@@ -847,40 +873,40 @@ void EditorApp::loadEditorSession()
     if (!std::filesystem::exists(sessionPath))
         return;
 
-    try
+    ContentLoader* loader = Services::Fetch<ContentLoader>();
+    const Json* sessionPtr = loader ? loader->LoadJson(sessionPath.string(), true) : nullptr;
+    if (!sessionPtr || !sessionPtr->IsObject())
     {
-        std::ifstream in(sessionPath);
-        if (!in.is_open())
-            return;
+        Debug::LogWarn("Failed to restore editor session: %s", sessionPath.string().c_str());
+        return;
+    }
 
-        nlohmann::json session = nlohmann::json::parse(in);
+    const Json& session = *sessionPtr;
 
-        if (session.contains("openScenes") && session["openScenes"].is_array())
+    if (session.Contains("openScenes") && session["openScenes"].IsArray())
+    {
+        for (const auto& path : session["openScenes"])
         {
-            for (const auto& path : session["openScenes"])
-            {
-                std::string scenePath = path.get<std::string>();
-                if (!isPathWithin(p.root, scenePath))
-                {
-                    Debug::LogWarn("Ignoring scene outside the current project: %s", scenePath.c_str());
-                    continue;
-                }
+            if (!path.IsString())
+                continue;
 
-                if (std::filesystem::exists(scenePath))
-                {
-                    m_scenePanel->OpenSceneTab(scenePath);
-                }
+            std::string scenePath = path.AsString();
+            if (!isPathWithin(p.root, scenePath))
+            {
+                Debug::LogWarn("Ignoring scene outside the current project: %s", scenePath.c_str());
+                continue;
+            }
+
+            if (std::filesystem::exists(scenePath))
+            {
+                m_scenePanel->OpenSceneTab(scenePath);
             }
         }
-
-        if (session.contains("activeTab") && session["activeTab"].is_number_integer())
-        {
-            int activeIdx = session["activeTab"].get<int>();
-            m_scenePanel->SetActiveTab(activeIdx);
-        }
     }
-    catch (const std::exception& e)
+
+    if (session.Contains("activeTab") && session["activeTab"].IsInt())
     {
-        Debug::LogWarn("Failed to restore editor session: %s", e.what());
+        int activeIdx = session["activeTab"].AsInt();
+        m_scenePanel->SetActiveTab(activeIdx);
     }
 }
