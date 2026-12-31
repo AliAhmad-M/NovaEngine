@@ -33,17 +33,27 @@ namespace Nova
         Vector2 lastSyncedScale = Vector2(1.0f, 1.0f);
 
         /**
+         * @brief Creates an empty, uninitialized 2D rigid body (Shape2D::NONE) until a shape is chosen.
+         */
+        RigidBody2D()
+            : centerOffset(Vector2::ZERO)
+            , m_shape(Shape2D::NONE)
+            , m_bodyType(RigidBodyType2D::Dynamic)
+            , m_density(1.0f)
+            , m_restitution(0.2f)
+            , m_friction(0.5f)
+            , m_linearDamping(0.0f)
+            , m_angularDamping(0.0f)
+            , m_isSensor(false)
+            , m_lockRotation(false)
+            , m_applyGravity(true)
+        {
+            m_layer.set(0);
+            m_mask.set(0);
+        }
+
+        /**
          * @brief Creates a circular 2D physics body.
-         * @param centerOffset Shifting offset from the entity's position in pixels.
-         * @param r Full radius of the circle in pixels.
-         * @param type Static, Dynamic, or Kinematic simulation mode.
-         * @param isSensor If true, objects pass through without collision resolution while still triggering events.
-         * @param density Mass per unit area in kilograms per meter squared.
-         * @param restitution Bounciness coefficient clamped between 0 and 1.
-         * @param friction Surface friction coefficient clamped between 0 and 1.
-         * @param lockRotation If true, prevents forces from rotating the body.
-         * @param linearDamping Damping applied to reduce linear velocity over time.
-         * @param angularDamping Damping applied to reduce angular velocity over time.
          */
         RigidBody2D(
             const Vector2& centerOffset,
@@ -60,32 +70,22 @@ namespace Nova
             : centerOffset(centerOffset)
             , m_shape(Shape2D::CIRCLE)
             , m_bodyType(type)
-            , m_isSensor(isSensor)
             , m_density(std::max(0.0f, density))
             , m_restitution(std::clamp(restitution, 0.0f, 1.0f))
             , m_friction(std::clamp(friction, 0.0f, 1.0f))
-            , m_lockRotation(lockRotation)
             , m_linearDamping(std::max(0.0f, linearDamping))
             , m_angularDamping(std::max(0.0f, angularDamping))
+            , m_isSensor(isSensor)
+            , m_lockRotation(lockRotation)
+            , m_applyGravity(true)
         {
-            m_circle.radius = std::max(0.001f, r);
+            m_circleRadius = std::max(0.001f, r);
             m_layer.set(0);
             m_mask.set(0);
         }
 
         /**
          * @brief Creates a box-shaped 2D physics body.
-         * @param centerOffset Shifting offset from the entity's position in pixels.
-         * @param w Total width of the box in pixels.
-         * @param h Total height of the box in pixels.
-         * @param type Static, Dynamic, or Kinematic simulation mode.
-         * @param isSensor If true, objects pass through without collision resolution while still triggering events.
-         * @param density Mass per unit area in kilograms per meter squared.
-         * @param restitution Bounciness coefficient clamped between 0 and 1.
-         * @param friction Surface friction coefficient clamped between 0 and 1.
-         * @param lockRotation If true, prevents forces from rotating the body.
-         * @param linearDamping Damping applied to reduce linear velocity over time.
-         * @param angularDamping Damping applied to reduce angular velocity over time.
          */
         RigidBody2D(
             const Vector2& centerOffset,
@@ -103,48 +103,103 @@ namespace Nova
             : centerOffset(centerOffset)
             , m_shape(Shape2D::BOX)
             , m_bodyType(type)
-            , m_isSensor(isSensor)
             , m_density(std::max(0.0f, density))
             , m_restitution(std::clamp(restitution, 0.0f, 1.0f))
             , m_friction(std::clamp(friction, 0.0f, 1.0f))
-            , m_lockRotation(lockRotation)
             , m_linearDamping(std::max(0.0f, linearDamping))
             , m_angularDamping(std::max(0.0f, angularDamping))
+            , m_isSensor(isSensor)
+            , m_lockRotation(lockRotation)
+            , m_applyGravity(true)
         {
-            m_box.halfW = std::max(0.001f, w * 0.5f);
-            m_box.halfH = std::max(0.001f, h * 0.5f);
+            m_boxHalfW = std::max(0.001f, w * 0.5f);
+            m_boxHalfH = std::max(0.001f, h * 0.5f);
             m_layer.set(0);
             m_mask.set(0);
         }
 
         /**
+         * @brief Creates a vertical capsule-shaped 2D physics body.
+         * @param centerOffset Shifting offset from the entity's position in pixels.
+         * @param radius Radius of the capsule caps in pixels.
+         * @param totalHeight Total height of the capsule from top cap to bottom cap in pixels (>= 2 * radius).
+         */
+        static RigidBody2D CreateCapsule(
+            const Vector2& centerOffset,
+            float radius,
+            float totalHeight,
+            RigidBodyType2D type = RigidBodyType2D::Dynamic,
+            bool  isSensor = false,
+            float density = 1.0f,
+            float restitution = 0.2f,
+            float friction = 0.5f,
+            bool  lockRotation = false,
+            float linearDamping = 0.0f,
+            float angularDamping = 0.0f)
+        {
+            RigidBody2D rb;
+            rb.centerOffset = centerOffset;
+            rb.m_shape = Shape2D::CAPSULE;
+            rb.m_capsuleRadius = std::max(0.001f, radius);
+            rb.m_capsuleHeight = std::max(rb.m_capsuleRadius * 2.0f, totalHeight);
+            rb.m_bodyType = type;
+            rb.m_isSensor = isSensor;
+            rb.m_density = std::max(0.0f, density);
+            rb.m_restitution = std::clamp(restitution, 0.0f, 1.0f);
+            rb.m_friction = std::clamp(friction, 0.0f, 1.0f);
+            rb.m_lockRotation = lockRotation;
+            rb.m_linearDamping = std::max(0.0f, linearDamping);
+            rb.m_angularDamping = std::max(0.0f, angularDamping);
+            rb.m_applyGravity = true;
+            return rb;
+        }
+
+        /**
          * @brief Gets the geometric shape type assigned to this body.
-         * @return Shape2D classification flag.
          */
         Shape2D GetShape() const { return m_shape; }
 
         /**
-         * @brief Gets the stored circle radius.
-         * @return Radius in pixels, or 0.0f if the shape is not a circle.
+         * @brief Returns true once a concrete collision shape (Circle, Box, or Capsule) has been assigned.
          */
-        float GetRadius() const { return m_shape == Shape2D::CIRCLE ? m_circle.radius : 0.0f; }
+        bool HasShape() const { return m_shape != Shape2D::NONE; }
+
+        /**
+         * @brief Sets the collision shape type and marks the Box2D body for rebuild.
+         */
+        void SetShape(Shape2D shape)
+        {
+            if (m_shape == shape) return;
+            m_shape = shape;
+            m_shapeDirty = true;
+        }
+
+        bool NeedsShapeRebuild() const { return m_shapeDirty; }
+        bool ConsumeShapeRebuild()
+        {
+            bool d = m_shapeDirty;
+            m_shapeDirty = false;
+            return d;
+        }
+
+        /**
+         * @brief Gets the stored circle radius.
+         */
+        float GetRadius() const { return m_shape == Shape2D::CIRCLE ? m_circleRadius : 0.0f; }
 
         /**
          * @brief Updates the circle radius dynamically.
-         * @param radius New radius in pixels.
-         * @param currentScale Optional uniform scale multiplier.
          */
         void SetRadius(float radius, float currentScale = 1.0f)
         {
+            m_circleRadius = std::max(0.001f, radius);
             if (m_shape != Shape2D::CIRCLE) return;
-            m_circle.radius = std::max(0.001f, radius);
 
             if (B2_IS_NON_NULL(fixture))
             {
-                // The body origin is the shape center, so the shape has no local offset
                 b2Circle circle;
                 circle.center = { 0.0f, 0.0f };
-                circle.radius = (m_circle.radius * currentScale) / PHYSICS_PPM;
+                circle.radius = (m_circleRadius * currentScale) / PHYSICS_PPM;
 
                 b2Shape_SetCircle(fixture, &circle);
                 synchronizeMassData();
@@ -153,48 +208,88 @@ namespace Nova
 
         /**
          * @brief Gets the stored box half-width.
-         * @return Half-width in pixels, or 0.0f if the shape is not a box.
          */
-        float GetHalfWidth()  const { return m_shape == Shape2D::BOX ? m_box.halfW : 0.0f; }
+        float GetHalfWidth()  const { return m_shape == Shape2D::BOX ? m_boxHalfW : 0.0f; }
 
         /**
          * @brief Gets the full box width.
-         * @return Full width in pixels, or 0.0f if the shape is not a box.
          */
-        float GetFullWidth()  const { return m_shape == Shape2D::BOX ? m_box.halfW * 2.0f : 0.0f; }
+        float GetFullWidth()  const { return m_shape == Shape2D::BOX ? m_boxHalfW * 2.0f : 0.0f; }
 
         /**
          * @brief Gets the stored box half-height.
-         * @return Half-height in pixels, or 0.0f if the shape is not a box.
          */
-        float GetHalfHeight() const { return m_shape == Shape2D::BOX ? m_box.halfH : 0.0f; }
+        float GetHalfHeight() const { return m_shape == Shape2D::BOX ? m_boxHalfH : 0.0f; }
 
         /**
          * @brief Gets the full box height.
-         * @return Full height in pixels, or 0.0f if the shape is not a box.
          */
-        float GetFullHeight() const { return m_shape == Shape2D::BOX ? m_box.halfH * 2.0f : 0.0f; }
+        float GetFullHeight() const { return m_shape == Shape2D::BOX ? m_boxHalfH * 2.0f : 0.0f; }
 
         /**
          * @brief Updates the rectangle dimensions dynamically.
-         * @param w New total width in pixels.
-         * @param h New total height in pixels.
-         * @param currentScale Optional per-axis scale multiplier.
          */
         void SetDimensions(float w, float h, const Vector2& currentScale = Vector2::ONE)
         {
+            m_boxHalfW = std::max(0.001f, w * 0.5f);
+            m_boxHalfH = std::max(0.001f, h * 0.5f);
             if (m_shape != Shape2D::BOX) return;
-            m_box.halfW = std::max(0.001f, w * 0.5f);
-            m_box.halfH = std::max(0.001f, h * 0.5f);
 
             if (B2_IS_NON_NULL(fixture))
             {
-                // The body origin is the shape center, so the shape has no local offset
-                float scaledHalfW = (m_box.halfW * currentScale.x) / PHYSICS_PPM;
-                float scaledHalfH = (m_box.halfH * currentScale.y) / PHYSICS_PPM;
+                float scaledHalfW = (m_boxHalfW * currentScale.x) / PHYSICS_PPM;
+                float scaledHalfH = (m_boxHalfH * currentScale.y) / PHYSICS_PPM;
                 b2Polygon polygon = b2MakeBox(scaledHalfW, scaledHalfH);
 
                 b2Shape_SetPolygon(fixture, &polygon);
+                synchronizeMassData();
+            }
+        }
+
+        /**
+         * @brief Gets the capsule end-cap radius in pixels (or 0 if not a capsule).
+         */
+        float GetCapsuleRadius() const { return m_shape == Shape2D::CAPSULE ? m_capsuleRadius : 0.0f; }
+
+        /**
+         * @brief Gets the capsule total height in pixels (or 0 if not a capsule).
+         */
+        float GetCapsuleHeight() const { return m_shape == Shape2D::CAPSULE ? m_capsuleHeight : 0.0f; }
+
+        /**
+         * @brief Gets half the distance between the two capsule cap centers in pixels.
+         */
+        float GetCapsuleHalfSegment() const
+        {
+            if (m_shape != Shape2D::CAPSULE) return 0.0f;
+            return std::max(0.0f, m_capsuleHeight * 0.5f - m_capsuleRadius);
+        }
+
+        /**
+         * @brief Updates the capsule dimensions dynamically.
+         * @param radius Cap radius in pixels.
+         * @param totalHeight Total height from top cap to bottom cap in pixels (clamped to >= 2 * radius).
+         */
+        void SetCapsuleDimensions(float radius, float totalHeight, const Vector2& currentScale = Vector2::ONE)
+        {
+            m_capsuleRadius = std::max(0.001f, radius);
+            m_capsuleHeight = std::max(m_capsuleRadius * 2.0f, totalHeight);
+            if (m_shape != Shape2D::CAPSULE) return;
+
+            if (B2_IS_NON_NULL(fixture))
+            {
+                const float sx = std::abs(currentScale.x);
+                const float sy = std::abs(currentScale.y);
+                const float rMeters = std::max(0.001f, (m_capsuleRadius * sx) / PHYSICS_PPM);
+                const float halfHMeters = (m_capsuleHeight * 0.5f * sy) / PHYSICS_PPM;
+                const float halfSegMeters = std::max(0.0f, halfHMeters - rMeters);
+
+                b2Capsule capsule;
+                capsule.center1 = { 0.0f, -halfSegMeters };
+                capsule.center2 = { 0.0f,  halfSegMeters };
+                capsule.radius = rMeters;
+
+                b2Shape_SetCapsule(fixture, &capsule);
                 synchronizeMassData();
             }
         }
@@ -538,69 +633,115 @@ namespace Nova
 
         void ReflectFields(Inspectables& visitor)
         {
-            visitor.Vec2("Center Offset", &centerOffset);
-
-            if (m_shape == Shape2D::CIRCLE)
+            static const char* shapeNames[] = { "None", "Circle", "Box", "Capsule" };
+            auto shapeToIndex = [](Shape2D s) -> int
             {
-                visitor.Float("Radius",
-                    [this] { return GetRadius(); },
-                    [this](float v) { SetRadius(v); },
-                    0.5f);
-            }
-            else
-            {
-                visitor.Float("Width",
-                    [this] { return GetFullWidth(); },
-                    [this](float v) { SetDimensions(v, GetFullHeight()); },
-                    0.5f);
-
-                visitor.Float("Height",
-                    [this] { return GetFullHeight(); },
-                    [this](float v) { SetDimensions(GetFullWidth(), v); },
-                    0.5f);
-            }
-
-            static const char* bodyTypeNames[] = { "Static", "Dynamic", "Kinematic" };
-            visitor.Enum("Body Type",
-                [this] { return static_cast<int>(m_bodyType); },
-                [this](int v) { SetBodyType(static_cast<RigidBodyType2D>(std::clamp(v, 0, 2))); },
-                bodyTypeNames, 3);
-
-            visitor.Bool("Sensor",
-                [this] { return IsSensor(); },
-                [this](bool v) { SetSensor(v); });
-
-            visitor.Float("Restitution",
-                [this] { return GetRestitution(); },
-                [this](float v) { SetRestitution(v); },
-                0.01f, 0.0f, 1.0f);
-
-            visitor.Float("Friction",
-                [this] { return GetFriction(); },
-                [this](float v) { SetFriction(v); },
-                0.01f, 0.0f, 1.0f);
-
-            visitor.Disabled(!IsDynamic(), [&]()
+                switch (s)
                 {
-                    visitor.Bool("Apply Gravity",
-                        [this] { return ApplyGravity(); },
-                        [this](bool v) { SetApplyGravity(v); });
+                case Shape2D::CIRCLE:  return 1;
+                case Shape2D::BOX:     return 2;
+                case Shape2D::CAPSULE: return 3;
+                default:               return 0;
+                }
+            };
+            auto indexToShape = [](int idx) -> Shape2D
+            {
+                switch (idx)
+                {
+                case 1:  return Shape2D::CIRCLE;
+                case 2:  return Shape2D::BOX;
+                case 3:  return Shape2D::CAPSULE;
+                default: return Shape2D::NONE;
+                }
+            };
 
-                    visitor.Float("Density",
-                        [this] { return GetDensity(); },
-                        [this](float v) { SetDensity(v); });
+            visitor.Enum("Shape",
+                [this, &shapeToIndex] { return shapeToIndex(m_shape); },
+                [this, &indexToShape](int v) { SetShape(indexToShape(std::clamp(v, 0, 3))); },
+                shapeNames, 4);
 
-                    visitor.Bool("Lock Rotation",
-                        [this] { return LockRotation(); },
-                        [this](bool v) { SetLockRotation(v); });
+            const bool hasShape = HasShape();
+            if (!hasShape)
+                visitor.ReadOnly("Status", "Choose a shape to initialize");
 
-                    visitor.Float("Linear Damping",
-                        [this] { return GetLinearDamping(); },
-                        [this](float v) { SetLinearDamping(v); });
+            visitor.Disabled(!hasShape, [&]()
+                {
+                    visitor.Vec2("Center Offset", &centerOffset);
 
-                    visitor.Float("Angular Damping",
-                        [this] { return GetAngularDamping(); },
-                        [this](float v) { SetAngularDamping(v); });
+                    if (m_shape == Shape2D::CIRCLE)
+                    {
+                        visitor.Float("Radius",
+                            [this] { return GetRadius(); },
+                            [this](float v) { SetRadius(v); },
+                            0.5f);
+                    }
+                    else if (m_shape == Shape2D::CAPSULE)
+                    {
+                        visitor.Float("Radius",
+                            [this] { return GetCapsuleRadius(); },
+                            [this](float v) { SetCapsuleDimensions(v, GetCapsuleHeight()); },
+                            0.5f);
+
+                        visitor.Float("Height",
+                            [this] { return GetCapsuleHeight(); },
+                            [this](float v) { SetCapsuleDimensions(GetCapsuleRadius(), v); },
+                            0.5f);
+                    }
+                    else if (m_shape == Shape2D::BOX)
+                    {
+                        visitor.Float("Width",
+                            [this] { return GetFullWidth(); },
+                            [this](float v) { SetDimensions(v, GetFullHeight()); },
+                            0.5f);
+
+                        visitor.Float("Height",
+                            [this] { return GetFullHeight(); },
+                            [this](float v) { SetDimensions(GetFullWidth(), v); },
+                            0.5f);
+                    }
+
+                    static const char* bodyTypeNames[] = { "Static", "Dynamic", "Kinematic" };
+                    visitor.Enum("Body Type",
+                        [this] { return static_cast<int>(m_bodyType); },
+                        [this](int v) { SetBodyType(static_cast<RigidBodyType2D>(std::clamp(v, 0, 2))); },
+                        bodyTypeNames, 3);
+
+                    visitor.Bool("Sensor",
+                        [this] { return IsSensor(); },
+                        [this](bool v) { SetSensor(v); });
+
+                    visitor.Float("Restitution",
+                        [this] { return GetRestitution(); },
+                        [this](float v) { SetRestitution(v); },
+                        0.01f, 0.0f, 1.0f);
+
+                    visitor.Float("Friction",
+                        [this] { return GetFriction(); },
+                        [this](float v) { SetFriction(v); },
+                        0.01f, 0.0f, 1.0f);
+
+                    visitor.Disabled(!IsDynamic(), [&]()
+                        {
+                            visitor.Bool("Apply Gravity",
+                                [this] { return ApplyGravity(); },
+                                [this](bool v) { SetApplyGravity(v); });
+
+                            visitor.Float("Density",
+                                [this] { return GetDensity(); },
+                                [this](float v) { SetDensity(v); });
+
+                            visitor.Bool("Lock Rotation",
+                                [this] { return LockRotation(); },
+                                [this](bool v) { SetLockRotation(v); });
+
+                            visitor.Float("Linear Damping",
+                                [this] { return GetLinearDamping(); },
+                                [this](float v) { SetLinearDamping(v); });
+
+                            visitor.Float("Angular Damping",
+                                [this] { return GetAngularDamping(); },
+                                [this](float v) { SetAngularDamping(v); });
+                        });
                 });
         }
 
@@ -631,23 +772,24 @@ namespace Nova
             }
         }
 
-        Shape2D m_shape;
-        union
-        {
-            struct { float radius; } m_circle;
-            struct { float halfW; float halfH; } m_box;
-        };
+        Shape2D m_shape = Shape2D::NONE;
+        float m_circleRadius  = PHYSICS_PPM * 0.5f;
+        float m_boxHalfW      = PHYSICS_PPM * 0.5f;
+        float m_boxHalfH      = PHYSICS_PPM * 0.5f;
+        float m_capsuleRadius = PHYSICS_PPM * 0.25f;
+        float m_capsuleHeight = PHYSICS_PPM;
+        bool  m_shapeDirty    = false;
 
-        RigidBodyType2D m_bodyType;
+        RigidBodyType2D m_bodyType = RigidBodyType2D::Dynamic;
 
-        float m_density;
-        float m_restitution;
-        float m_friction;
-        float m_linearDamping;
-        float m_angularDamping;
+        float m_density = 1.0f;
+        float m_restitution = 0.2f;
+        float m_friction = 0.5f;
+        float m_linearDamping = 0.0f;
+        float m_angularDamping = 0.0f;
 
-        bool m_isSensor;
-        bool m_lockRotation;
+        bool m_isSensor = false;
+        bool m_lockRotation = false;
         bool m_applyGravity = true;
 
         std::bitset<8> m_layer;

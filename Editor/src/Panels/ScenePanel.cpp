@@ -180,7 +180,7 @@ namespace
             out.isTilemap = true;
             hasVisual = (out.halfExtents.x > 1e-4f && out.halfExtents.y > 1e-4f);
         }
-        else if (rb)
+        else if (rb && rb->HasShape())
         {
             out.center = Vector2(
                 world.position.x + rb->centerOffset.x * world.scale.x,
@@ -196,6 +196,13 @@ namespace
                 out.circleRadius = r;
                 out.halfExtents = Vector2(r, r);
                 hasVisual = (r > 1e-4f);
+            }
+            else if (rb->GetShape() == Shape2D::CAPSULE)
+            {
+                const float r = std::abs(rb->GetCapsuleRadius() * world.scale.x);
+                const float halfH = std::max(r, std::abs(rb->GetCapsuleHeight() * 0.5f * world.scale.y));
+                out.halfExtents = Vector2(r, halfH);
+                hasVisual = (r > 1e-4f && halfH > 1e-4f);
             }
             else
             {
@@ -2764,7 +2771,7 @@ void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)
     auto drawBody = [&](EntityID id)
     {
         const RigidBody2D* rb = m_ecsRef->GetComponent<RigidBody2D>(id);
-        if (!rb) return;
+        if (!rb || !rb->HasShape()) return;
 
         const Transform2D* transform = m_ecsRef->GetComponent<Transform2D>(id);
         if (!transform) return;
@@ -2786,7 +2793,7 @@ void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)
         if (rb->GetShape() == Shape2D::CIRCLE)
         {
             const float r = rb->GetRadius()
-                * std::max(transform->scale.x, transform->scale.y)
+                * std::max(std::abs(transform->scale.x), std::abs(transform->scale.y))
                 * zoom;
             if (r <= 0.0f) return;
 
@@ -2798,10 +2805,44 @@ void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)
             const ImVec2 edge(c.x + cosR * r, c.y + sinR * r);
             dl->AddLine(c, edge, line, 1.5f);
         }
+        else if (rb->GetShape() == Shape2D::CAPSULE)
+        {
+            const float r = std::abs(rb->GetCapsuleRadius() * transform->scale.x);
+            const float halfH = std::max(r, std::abs(rb->GetCapsuleHeight() * 0.5f * transform->scale.y));
+            const float halfSeg = std::max(0.0f, halfH - r);
+            if (r <= 0.0f) return;
+
+            auto toWorldRot = [&](float lx, float ly)
+            {
+                return toScreen(cx + lx * cosR - ly * sinR,
+                                cy + lx * sinR + ly * cosR);
+            };
+
+            constexpr int kArcSteps = 16;
+            constexpr float kPi = 3.14159265358979323846f;
+            ImVec2 pts[(kArcSteps + 1) * 2];
+            int idx = 0;
+
+            // Top semicircle: angle pi -> 2*pi (left -> top -> right) around (0, -halfSeg)
+            for (int i = 0; i <= kArcSteps; ++i)
+            {
+                const float a = kPi + kPi * (static_cast<float>(i) / static_cast<float>(kArcSteps));
+                pts[idx++] = toWorldRot(std::cos(a) * r, -halfSeg + std::sin(a) * r);
+            }
+            // Bottom semicircle: angle 0 -> pi (right -> bottom -> left) around (0, +halfSeg)
+            for (int i = 0; i <= kArcSteps; ++i)
+            {
+                const float a = kPi * (static_cast<float>(i) / static_cast<float>(kArcSteps));
+                pts[idx++] = toWorldRot(std::cos(a) * r, halfSeg + std::sin(a) * r);
+            }
+
+            dl->AddConvexPolyFilled(pts, idx, fill);
+            dl->AddPolyline(pts, idx, line, ImDrawFlags_Closed, 1.5f);
+        }
         else
         {
-            const float hw = rb->GetHalfWidth() * transform->scale.x;
-            const float hh = rb->GetHalfHeight() * transform->scale.y;
+            const float hw = std::abs(rb->GetHalfWidth() * transform->scale.x);
+            const float hh = std::abs(rb->GetHalfHeight() * transform->scale.y);
             if (hw <= 0.0f || hh <= 0.0f) return;
 
             auto corner = [&](float lx, float ly)

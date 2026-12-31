@@ -123,19 +123,38 @@ namespace
         Vector2 offset = { j["centerOffset"]["x"].Get<float>(),
                            j["centerOffset"]["y"].Get<float>() };
 
-        RigidBody2D rb = (j["shape"].Get<std::string>() == "Circle")
-            ? RigidBody2D(offset, j["radius"].Get<float>())
-            : RigidBody2D(offset, j["width"].Get<float>(), j["height"].Get<float>());
+        const std::string shapeStr = j.Value("shape", std::string("None"));
+        RigidBody2D rb;
+        if (shapeStr == "Circle")
+        {
+            rb = RigidBody2D(offset, j.Value("radius", PHYSICS_PPM * 0.5f));
+        }
+        else if (shapeStr == "Box")
+        {
+            rb = RigidBody2D(offset,
+                j.Value("width", PHYSICS_PPM),
+                j.Value("height", PHYSICS_PPM));
+        }
+        else if (shapeStr == "Capsule")
+        {
+            rb = RigidBody2D::CreateCapsule(offset,
+                j.Value("radius", PHYSICS_PPM * 0.25f),
+                j.Value("height", PHYSICS_PPM));
+        }
+        else
+        {
+            rb.centerOffset = offset;
+        }
 
         rb.SetBodyType(BodyTypeFromJson(j));
-        rb.SetSensor(j["isSensor"].Get<bool>());
+        rb.SetSensor(j.Value("isSensor", false));
         rb.SetApplyGravity(j.Value("applyGravity", true));
-        rb.SetDensity(j["density"].Get<float>());
-        rb.SetRestitution(j["restitution"].Get<float>());
-        rb.SetFriction(j["friction"].Get<float>());
-        rb.SetLockRotation(j["lockRotation"].Get<bool>());
-        rb.SetLinearDamping(j["linearDamping"].Get<float>());
-        rb.SetAngularDamping(j["angularDamping"].Get<float>());
+        rb.SetDensity(j.Value("density", 1.0f));
+        rb.SetRestitution(j.Value("restitution", 0.2f));
+        rb.SetFriction(j.Value("friction", 0.5f));
+        rb.SetLockRotation(j.Value("lockRotation", false));
+        rb.SetLinearDamping(j.Value("linearDamping", 0.0f));
+        rb.SetAngularDamping(j.Value("angularDamping", 0.0f));
 
         // The serializer writes these, so read them back (defaults match the constructor)
         rb.SetCollisionLayerRaw(static_cast<uint8_t>(j.Value("layer", (unsigned)rb.GetCollisionLayerRaw())));

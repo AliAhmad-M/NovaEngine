@@ -5,6 +5,7 @@
 #include <Core/ECS/ECS.h>
 #include <Core/Behavior/BehaviorRegistry.h>
 #include <Core/Systems/ScriptSystem.h>
+#include <Physics/Systems/RigidBodySystem2D.h>
 #include <Runtime/Systems/TransformSystem2D.h>
 #include <Core/Services.h>
 #include <Graphics/Texture.h>
@@ -523,6 +524,13 @@ void InspectorPanel::Draw()
                 drawComponent("RigidBody2D", *rb, ICON_FA_ATOM,
                     Theme::Rgb(116, 210, 224), menu, &InspectorPanel::beginComponentHeader);
 
+                if (rb->NeedsShapeRebuild())
+                {
+                    if (auto phys = m_ecsRef->GetSystem<RigidBodySystem2D>())
+                        phys->RebuildBody(entity);
+                    s_changed = true;
+                }
+
                 if (menu.copyRequested)
                 {
                     RigidBody2DClipboard clip;
@@ -531,6 +539,8 @@ void InspectorPanel::Draw()
                     clip.radius = rb->GetRadius();
                     clip.fullWidth = rb->GetFullWidth();
                     clip.fullHeight = rb->GetFullHeight();
+                    clip.capsuleRadius = rb->GetCapsuleRadius();
+                    clip.capsuleHeight = rb->GetCapsuleHeight();
                     clip.bodyType = rb->GetBodyType();
                     clip.isSensor = rb->IsSensor();
                     clip.applyGravity = rb->ApplyGravity();
@@ -548,9 +558,11 @@ void InspectorPanel::Draw()
                 {
                     rb->centerOffset = Vector2::ZERO;
                     if (rb->GetShape() == Shape2D::CIRCLE)
-                        rb->SetRadius(PHYSICS_PPM);
-                    else
+                        rb->SetRadius(PHYSICS_PPM * 0.5f);
+                    else if (rb->GetShape() == Shape2D::BOX)
                         rb->SetDimensions(PHYSICS_PPM, PHYSICS_PPM);
+                    else if (rb->GetShape() == Shape2D::CAPSULE)
+                        rb->SetCapsuleDimensions(PHYSICS_PPM * 0.25f, PHYSICS_PPM);
                     rb->SetBodyType(RigidBodyType2D::Dynamic);
                     rb->SetSensor(false);
                     rb->SetApplyGravity(true);
@@ -562,45 +574,34 @@ void InspectorPanel::Draw()
                     rb->SetAngularDamping(0.0f);
                     rb->SetCollisionLayerRaw(1);
                     rb->SetCollisionMaskRaw(1);
+                    if (auto phys = m_ecsRef->GetSystem<RigidBodySystem2D>())
+                        phys->RebuildBody(entity);
                     s_changed = true;
                 }
                 if (menu.pasteRequested && menu.canPaste)
                 {
                     const auto& clip = std::get<RigidBody2DClipboard>(m_clipboard);
-                    if (rb->GetShape() != clip.shape)
-                    {
-                        RigidBody2D fresh = (clip.shape == Shape2D::CIRCLE)
-                            ? RigidBody2D(clip.centerOffset, clip.radius, clip.bodyType, clip.isSensor,
-                                clip.density, clip.restitution, clip.friction, clip.lockRotation,
-                                clip.linearDamping, clip.angularDamping)
-                            : RigidBody2D(clip.centerOffset, clip.fullWidth, clip.fullHeight, clip.bodyType, clip.isSensor,
-                                clip.density, clip.restitution, clip.friction, clip.lockRotation,
-                                clip.linearDamping, clip.angularDamping);
-                        fresh.SetApplyGravity(clip.applyGravity);
-                        fresh.SetCollisionLayerRaw(clip.collisionLayer);
-                        fresh.SetCollisionMaskRaw(clip.collisionMask);
-                        m_ecsRef->RemoveComponent<RigidBody2D>(entity);
-                        m_ecsRef->AddComponent<RigidBody2D>(entity, std::move(fresh));
-                    }
-                    else
-                    {
-                        rb->centerOffset = clip.centerOffset;
-                        if (clip.shape == Shape2D::CIRCLE)
-                            rb->SetRadius(clip.radius);
-                        else
-                            rb->SetDimensions(clip.fullWidth, clip.fullHeight);
-                        rb->SetBodyType(clip.bodyType);
-                        rb->SetSensor(clip.isSensor);
-                        rb->SetApplyGravity(clip.applyGravity);
-                        rb->SetDensity(clip.density);
-                        rb->SetRestitution(clip.restitution);
-                        rb->SetFriction(clip.friction);
-                        rb->SetLockRotation(clip.lockRotation);
-                        rb->SetLinearDamping(clip.linearDamping);
-                        rb->SetAngularDamping(clip.angularDamping);
-                        rb->SetCollisionLayerRaw(clip.collisionLayer);
-                        rb->SetCollisionMaskRaw(clip.collisionMask);
-                    }
+                    rb->centerOffset = clip.centerOffset;
+                    rb->SetShape(clip.shape);
+                    if (clip.shape == Shape2D::CIRCLE)
+                        rb->SetRadius(clip.radius);
+                    else if (clip.shape == Shape2D::BOX)
+                        rb->SetDimensions(clip.fullWidth, clip.fullHeight);
+                    else if (clip.shape == Shape2D::CAPSULE)
+                        rb->SetCapsuleDimensions(clip.capsuleRadius, clip.capsuleHeight);
+                    rb->SetBodyType(clip.bodyType);
+                    rb->SetSensor(clip.isSensor);
+                    rb->SetApplyGravity(clip.applyGravity);
+                    rb->SetDensity(clip.density);
+                    rb->SetRestitution(clip.restitution);
+                    rb->SetFriction(clip.friction);
+                    rb->SetLockRotation(clip.lockRotation);
+                    rb->SetLinearDamping(clip.linearDamping);
+                    rb->SetAngularDamping(clip.angularDamping);
+                    rb->SetCollisionLayerRaw(clip.collisionLayer);
+                    rb->SetCollisionMaskRaw(clip.collisionMask);
+                    if (auto phys = m_ecsRef->GetSystem<RigidBodySystem2D>())
+                        phys->RebuildBody(entity);
                     s_changed = true;
                 }
                 if (menu.removeRequested)
@@ -1271,48 +1272,234 @@ void InspectorPanel::drawMultiSelection()
 
 void InspectorPanel::drawAddComponentMenu()
 {
-    EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
-    if (!m_ecsRef->EntityExists(entity))
+    EntityID entity = m_ctxRef->PrimarySelected();
+    if (entity == INVALID_ENTITY || !m_ecsRef->EntityExists(entity))
         return;
 
-    if (ImGui::Button(ICON_FA_PLUS "  Add Component", ImVec2(-1.0f, 28.0f)))
-        ImGui::OpenPopup("AddComponentPopup");
+    static char s_compSearch[64] = {};
 
+    if (ImGui::Button(ICON_FA_PLUS "  Add Component", ImVec2(-1.0f, 28.0f)))
+    {
+        s_compSearch[0] = '\0';
+        ImGui::OpenPopup("AddComponentPopup");
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(290.0f, 0.0f), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
     if (ImGui::BeginPopup("AddComponentPopup"))
     {
-        ImGui::TextDisabled("Components");
-        ImGui::Separator();
+        // Search bar at top (auto-focused on open, Unreal node-picker style)
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, Theme::Sunken());
+        ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderStrong());
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::IsWindowAppearing())
+            ImGui::SetKeyboardFocusHere();
+        const bool enterPressed = ImGui::InputTextWithHint("##compSearch",
+            ICON_FA_MAGNIFYING_GLASS "  Search components...",
+            s_compSearch, sizeof(s_compSearch), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(2);
 
-        if (!m_ecsRef->HasComponent<Transform2D>(entity) && ImGui::MenuItem("Transform2D"))
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        std::string query = s_compSearch;
+        std::transform(query.begin(), query.end(), query.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool isSearching = !query.empty();
+
+        struct ComponentCatalogItem
         {
-            m_ecsRef->AddComponent<Transform2D>(entity, Transform2D());
-            if (!m_ecsRef->HasComponent<WorldTransform2D>(entity))
-                m_ecsRef->AddComponent<WorldTransform2D>(entity, WorldTransform2D{});
+            const char* category;
+            const char* name;
+            const char* keywords;
+            const char* icon;
+            ImVec4      iconColor;
+            bool        alreadyAdded;
+            std::function<void()> addFn;
+        };
+
+        const std::vector<ComponentCatalogItem> catalog = {
+            {
+                "Core", "Transform2D", "transform position rotation scale core",
+                ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, Theme::AccentText(),
+                m_ecsRef->HasComponent<Transform2D>(entity),
+                [&]()
+                {
+                    m_ecsRef->AddComponent<Transform2D>(entity, Transform2D());
+                    if (!m_ecsRef->HasComponent<WorldTransform2D>(entity))
+                        m_ecsRef->AddComponent<WorldTransform2D>(entity, WorldTransform2D{});
+                }
+            },
+            {
+                "Core", "BehaviorScript", "script behavior cpp code core",
+                ICON_FA_FILE_CODE, Theme::AccentText(),
+                m_ecsRef->HasComponent<BehaviorScript>(entity),
+                [&]()
+                {
+                    m_ecsRef->AddComponent<BehaviorScript>(entity, BehaviorScript());
+                }
+            },
+            {
+                "Graphics", "Camera2D", "camera view zoom main graphics",
+                ICON_FA_VIDEO, Theme::WarnColor(),
+                m_ecsRef->HasComponent<Camera2D>(entity),
+                [&]()
+                {
+                    m_ecsRef->AddComponent<Camera2D>(entity, Camera2D());
+                }
+            },
+            {
+                "Graphics", "Sprite2D", "sprite texture image animation graphics",
+                ICON_FA_IMAGE, Theme::Rgb(132, 214, 168),
+                m_ecsRef->HasComponent<Sprite2D>(entity),
+                [&]()
+                {
+                    m_ecsRef->AddComponent<Sprite2D>(entity, Sprite2D());
+                }
+            },
+            {
+                "Physics", "RigidBody2D", "rigidbody collider body circle box capsule physics",
+                ICON_FA_ATOM, Theme::Rgb(116, 210, 224),
+                m_ecsRef->HasComponent<RigidBody2D>(entity),
+                [&]()
+                {
+                    m_ecsRef->AddComponent<RigidBody2D>(entity, RigidBody2D());
+                }
+            },
+            {
+                "World", "Tilemap2D", "tilemap tiled grid map level world",
+                ICON_FA_TABLE_CELLS, Theme::Rgb(192, 158, 245),
+                m_ecsRef->HasComponent<Tilemap2D>(entity),
+                [&]()
+                {
+                    m_ecsRef->AddComponent<Tilemap2D>(entity, Tilemap2D());
+                }
+            }
+        };
+
+        auto matchesQuery = [&](const ComponentCatalogItem& item) -> bool
+        {
+            if (!isSearching) return true;
+            std::string hay = std::string(item.category) + " " + item.name + " " + item.keywords;
+            std::transform(hay.begin(), hay.end(), hay.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return hay.find(query) != std::string::npos;
+        };
+
+        static constexpr const char* kCategories[] = { "Core", "Graphics", "Physics", "World" };
+
+        bool addedComponent = false;
+        const ComponentCatalogItem* firstAddableMatch = nullptr;
+        int totalMatches = 0;
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::Sunken());
+        ImGui::BeginChild("##compTree", ImVec2(0.0f, 245.0f), true);
+
+        for (const char* cat : kCategories)
+        {
+            std::vector<const ComponentCatalogItem*> catItems;
+            for (const auto& item : catalog)
+            {
+                if (std::strcmp(item.category, cat) == 0 && matchesQuery(item))
+                {
+                    catItems.push_back(&item);
+                    if (!item.alreadyAdded && !firstAddableMatch)
+                        firstAddableMatch = &item;
+                }
+            }
+            if (catItems.empty())
+                continue;
+
+            totalMatches += static_cast<int>(catItems.size());
+
+            ImGuiTreeNodeFlags catFlags =
+                ImGuiTreeNodeFlags_DefaultOpen |
+                ImGuiTreeNodeFlags_SpanAvailWidth |
+                ImGuiTreeNodeFlags_FramePadding;
+            if (isSearching)
+                ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+
+            ImGui::PushStyleColor(ImGuiCol_Header, Theme::Raised());
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Theme::RaisedHover());
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, Theme::RaisedHover());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
+            const bool catOpen = ImGui::TreeNodeEx(cat, catFlags);
+            ImGui::PopStyleColor(4);
+
+            if (catOpen)
+            {
+                for (const ComponentCatalogItem* item : catItems)
+                {
+                    ImGui::PushID(item->name);
+                    ImGui::BeginDisabled(item->alreadyAdded);
+
+                    if (ImGui::Selectable("##compRow", false, ImGuiSelectableFlags_None, ImVec2(0.0f, 24.0f)))
+                    {
+                        item->addFn();
+                        addedComponent = true;
+                    }
+
+                    const ImVec2 rMin = ImGui::GetItemRectMin();
+                    const ImVec2 rMax = ImGui::GetItemRectMax();
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const float cy = (rMin.y + rMax.y) * 0.5f;
+                    const float lineH = ImGui::GetTextLineHeight();
+                    const float alpha = item->alreadyAdded ? 0.45f : 1.0f;
+
+                    const ImVec2 gs = ImGui::CalcTextSize(item->icon);
+                    dl->AddText(
+                        ImVec2(std::floor(rMin.x + 6.0f + (16.0f - gs.x) * 0.5f), std::floor(cy - gs.y * 0.5f)),
+                        Theme::U32(item->iconColor, alpha), item->icon);
+                    dl->AddText(
+                        ImVec2(std::floor(rMin.x + 28.0f), std::floor(cy - lineH * 0.5f)),
+                        Theme::U32(Theme::Text(), alpha), item->name);
+
+                    if (item->alreadyAdded)
+                    {
+                        const char* addedTag = "Added";
+                        const ImVec2 ts = ImGui::CalcTextSize(addedTag);
+                        dl->AddText(
+                            ImVec2(rMax.x - ts.x - 6.0f, std::floor(cy - lineH * 0.5f)),
+                            Theme::U32(Theme::TextDim(), 0.55f), addedTag);
+                    }
+
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                }
+                ImGui::TreePop();
+            }
         }
 
-        if (!m_ecsRef->HasComponent<Camera2D>(entity) && ImGui::MenuItem("Camera2D"))
-            m_ecsRef->AddComponent<Camera2D>(entity, Camera2D());
+        if (totalMatches == 0)
+        {
+            ImGui::Spacing();
+            ImGui::TextDisabled("  No matching components");
+        }
 
-        if (!m_ecsRef->HasComponent<Sprite2D>(entity) && ImGui::MenuItem("Sprite2D"))
-            m_ecsRef->AddComponent<Sprite2D>(entity, Sprite2D());
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
 
-        if (!m_ecsRef->HasComponent<RigidBody2D>(entity) && ImGui::MenuItem("RigidBody2D (Circle)"))
-            m_ecsRef->AddComponent<RigidBody2D>(entity, RigidBody2D(Vector2::ZERO, PHYSICS_PPM));
+        if (enterPressed && firstAddableMatch && !addedComponent)
+        {
+            firstAddableMatch->addFn();
+            addedComponent = true;
+        }
 
-        if (!m_ecsRef->HasComponent<RigidBody2D>(entity) && ImGui::MenuItem("RigidBody2D (Box)"))
-            m_ecsRef->AddComponent<RigidBody2D>(entity, RigidBody2D(Vector2::ZERO, PHYSICS_PPM, PHYSICS_PPM));
-
-        if (!m_ecsRef->HasComponent<Tilemap2D>(entity) && ImGui::MenuItem("Tilemap2D"))
-            m_ecsRef->AddComponent<Tilemap2D>(entity, Tilemap2D());
-
-        if (!m_ecsRef->HasComponent<BehaviorScript>(entity) && ImGui::MenuItem("Script"))
-            m_ecsRef->AddComponent<BehaviorScript>(entity, BehaviorScript());
-
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) 
+        if (addedComponent)
+        {
             s_changed = true;
+            if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+                m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+            ImGui::CloseCurrentPopup();
+        }
 
         ImGui::EndPopup();
     }
+    ImGui::PopStyleVar();
 }
 
 void InspectorPanel::drawBehaviorScript(BehaviorScript& bs, ComponentMenuState& menu)

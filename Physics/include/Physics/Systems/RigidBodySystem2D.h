@@ -99,6 +99,11 @@ namespace Nova
          */
         void TeleportEntity(EntityID e);
 
+        /**
+         * @brief Destroys and recreates (or clears) the Box2D body/shape for an entity after a shape change.
+         */
+        void RebuildBody(EntityID e);
+
 		/**
 		 * @brief Gets the box2D physics world identifier.
 		 */

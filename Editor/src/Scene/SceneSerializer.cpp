@@ -88,7 +88,13 @@ namespace
 
     const char* ShapeToString(Shape2D shape)
     {
-        return (shape == Shape2D::CIRCLE) ? "Circle" : "Box";
+        switch (shape)
+        {
+        case Shape2D::CIRCLE:  return "Circle";
+        case Shape2D::BOX:     return "Box";
+        case Shape2D::CAPSULE: return "Capsule";
+        default:               return "None";
+        }
     }
 
     const char* BodyTypeToString(RigidBodyType2D type)
@@ -111,7 +117,12 @@ namespace
         {
             j["radius"] = rb.GetRadius();
         }
-        else
+        else if (rb.GetShape() == Shape2D::CAPSULE)
+        {
+            j["radius"] = rb.GetCapsuleRadius();
+            j["height"] = rb.GetCapsuleHeight();
+        }
+        else if (rb.GetShape() == Shape2D::BOX)
         {
             j["width"] = rb.GetFullWidth();
             j["height"] = rb.GetFullHeight();

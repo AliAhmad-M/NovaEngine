@@ -75,12 +75,27 @@ static b2ShapeId createFixture(RigidBody2D* rb, const Transform2D* t)
     {
         b2Circle circle;
         circle.center = { 0.0f, 0.0f };
-        circle.radius = (rb->GetRadius() * std::max(t->scale.x, t->scale.y)) / PHYSICS_PPM;
+        circle.radius = (rb->GetRadius() * std::max(std::abs(t->scale.x), std::abs(t->scale.y))) / PHYSICS_PPM;
         return b2CreateCircleShape(rb->body, &shapeDef, &circle);
     }
 
-    float halfW = (rb->GetHalfWidth() * t->scale.x) / PHYSICS_PPM;
-    float halfH = (rb->GetHalfHeight() * t->scale.y) / PHYSICS_PPM;
+    if (rb->GetShape() == Shape2D::CAPSULE)
+    {
+        const float sx = std::abs(t->scale.x);
+        const float sy = std::abs(t->scale.y);
+        const float rMeters = std::max(0.001f, (rb->GetCapsuleRadius() * sx) / PHYSICS_PPM);
+        const float halfHMeters = (rb->GetCapsuleHeight() * 0.5f * sy) / PHYSICS_PPM;
+        const float halfSegMeters = std::max(0.0f, halfHMeters - rMeters);
+
+        b2Capsule capsule;
+        capsule.center1 = { 0.0f, -halfSegMeters };
+        capsule.center2 = { 0.0f,  halfSegMeters };
+        capsule.radius = rMeters;
+        return b2CreateCapsuleShape(rb->body, &shapeDef, &capsule);
+    }
+
+    float halfW = (rb->GetHalfWidth() * std::abs(t->scale.x)) / PHYSICS_PPM;
+    float halfH = (rb->GetHalfHeight() * std::abs(t->scale.y)) / PHYSICS_PPM;
 
     b2Polygon polygon = b2MakeBox(halfW, halfH);
     return b2CreatePolygonShape(rb->body, &shapeDef, &polygon);
@@ -153,15 +168,23 @@ namespace
 
         if (rb->GetShape() == Shape2D::CIRCLE)
         {
-            radius = (rb->GetRadius() * std::max(t->scale.x, t->scale.y)) / PHYSICS_PPM;
+            radius = (rb->GetRadius() * std::max(std::abs(t->scale.x), std::abs(t->scale.y))) / PHYSICS_PPM;
             halfSegment = 0.0f;
+        }
+        else if (rb->GetShape() == Shape2D::CAPSULE)
+        {
+            const float sx = std::abs(t->scale.x);
+            const float sy = std::abs(t->scale.y);
+            radius = std::max(0.001f, (rb->GetCapsuleRadius() * sx) / PHYSICS_PPM);
+            const float halfH = (rb->GetCapsuleHeight() * 0.5f * sy) / PHYSICS_PPM;
+            halfSegment = std::max(0.0f, halfH - radius);
         }
         else
         {
-            float halfW = (rb->GetHalfWidth() * t->scale.x) / PHYSICS_PPM;
-            float halfH = (rb->GetHalfHeight() * t->scale.y) / PHYSICS_PPM;
+            float halfW = (rb->GetHalfWidth() * std::abs(t->scale.x)) / PHYSICS_PPM;
+            float halfH = (rb->GetHalfHeight() * std::abs(t->scale.y)) / PHYSICS_PPM;
             radius = std::min(halfW, halfH);
-            halfSegment = halfH - radius;
+            halfSegment = std::max(0.0f, halfH - radius);
         }
 
         b2Capsule capsule;
@@ -296,6 +319,11 @@ void RigidBodySystem2D::OnEntityAdded(EntityID e)
 {
     auto* t = m_ecs->GetComponent<Transform2D>(e);
     auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+    if (!t || !rb) return;
+
+    rb->ConsumeShapeRebuild();
+    if (!rb->HasShape())
+        return;
 
     b2Rot rot = b2MakeRot(degToRad(t->rotation));
 
@@ -319,6 +347,24 @@ void RigidBodySystem2D::OnEntityAdded(EntityID e)
     rb->lastSyncedPosition = t->position;
     rb->lastSyncedRotation = t->rotation;
     rb->lastSyncedScale    = t->scale;
+}
+
+void RigidBodySystem2D::RebuildBody(EntityID e)
+{
+    auto* t = m_ecs->GetComponent<Transform2D>(e);
+    auto* rb = m_ecs->GetComponent<RigidBody2D>(e);
+    if (!rb) return;
+
+    rb->ConsumeShapeRebuild();
+    if (B2_IS_NON_NULL(rb->body))
+    {
+        b2DestroyBody(rb->body);
+        rb->body = b2_nullBodyId;
+        rb->fixture = b2_nullShapeId;
+    }
+
+    if (t && rb->HasShape())
+        OnEntityAdded(e);
 }
 
 void RigidBodySystem2D::OnEntityRemoved(EntityID e)
@@ -398,7 +444,12 @@ void RigidBodySystem2D::Update(float dt)
     {
         auto* t = transformSet->GetData(e);
         auto* rb = rigidBodySet->GetData(e);
-        if (!t || !rb || B2_IS_NULL(rb->body)) continue;
+        if (!t || !rb) continue;
+
+        if (rb->NeedsShapeRebuild())
+            RebuildBody(e);
+
+        if (B2_IS_NULL(rb->body)) continue;
 
         if (t->scale.x != rb->lastSyncedScale.x || t->scale.y != rb->lastSyncedScale.y)
         {

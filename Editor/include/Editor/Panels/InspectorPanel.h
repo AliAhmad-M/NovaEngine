@@ -91,10 +91,12 @@ namespace Nova::Editor
         struct RigidBody2DClipboard
         {
             Vector2 centerOffset = Vector2::ZERO;
-            Shape2D shape = Shape2D::CIRCLE;
-            float radius = PHYSICS_PPM;
+            Shape2D shape = Shape2D::NONE;
+            float radius = PHYSICS_PPM * 0.5f;
             float fullWidth = PHYSICS_PPM;
             float fullHeight = PHYSICS_PPM;
+            float capsuleRadius = PHYSICS_PPM * 0.25f;
+            float capsuleHeight = PHYSICS_PPM;
             RigidBodyType2D bodyType = RigidBodyType2D::Dynamic;
             bool isSensor = false;
             bool applyGravity = true;
