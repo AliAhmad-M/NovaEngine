@@ -1,8 +1,8 @@
 #pragma once
 #include "Debug.h"
 #include <unordered_map>
-#include <typeindex>
-#include <any>
+#include <string>
+#include <typeinfo>
 #include <cassert>
 
 namespace Nova 
@@ -34,6 +34,23 @@ namespace Nova
         }
 
         /**
+         * @brief Binds an externally owned Services instance (used across EXE/DLL boundary).
+         * @param instance Pointer to the host Services instance, or nullptr to unbind.
+         */
+        static void BindInstance(Services* instance)
+        {
+            s_instanceRef = instance;
+        }
+
+        /**
+         * @brief Returns the raw pointer to the active Services instance (may be nullptr).
+         */
+        static Services* GetInstance()
+        {
+            return s_instanceRef;
+        }
+
+        /**
          * @brief Returns the active service registry instance.
          * @return Reference to the service registry.
          */
@@ -56,12 +73,8 @@ namespace Nova
         template<typename T>
         static bool Has()
         {
-            /**
-             * @brief Returns the value.
-             * @param T Parameter value.
-             * @return Result value.
-             */
-            return Get().m_services.find(typeid(T)) != Get().m_services.end();
+            const std::string key(typeid(T).name());
+            return Get().m_services.find(key) != Get().m_services.end();
         }
 
         /**
@@ -72,9 +85,10 @@ namespace Nova
         template<typename T>
         static T* Fetch()
         {
-            auto it = Get().m_services.find(typeid(T));
+            const std::string key(typeid(T).name());
+            auto it = Get().m_services.find(key);
             if (it != Get().m_services.end())
-                return std::any_cast<T*>(it->second);
+                return static_cast<T*>(it->second);
 
             Debug::LogError("Service '%s' has not been registered yet", typeid(T).name());
             return nullptr;
@@ -89,7 +103,7 @@ namespace Nova
         static void Register(T* service)
         {
             if (!service) return;
-            Get().m_services[typeid(T)] = service;
+            Get().m_services[std::string(typeid(T).name())] = static_cast<void*>(service);
         }
 
         /**
@@ -100,29 +114,18 @@ namespace Nova
         static void Unregister()
         {
             auto& m = Get().m_services;
-            auto it = m.find(typeid(T));
+            auto it = m.find(std::string(typeid(T).name()));
             if (it != m.end()) m.erase(it);
         }
 
     private:
-        /**
-         * @brief Constructs an empty service registry.
-         */
         Services() = default;
-        /**
-         * @brief Destroys the service registry.
-         */
         ~Services() = default;
 
-      /**
-       * @brief Executes the Services operation.
-       * @param Services Parameter value.
-       * @return Result value.
-       */
         Services(const Services&) = delete;
         Services& operator=(const Services&) = delete;
 
-        std::unordered_map<std::type_index, std::any> m_services;
+        std::unordered_map<std::string, void*> m_services;
         inline static Services* s_instanceRef = nullptr;
     };
 }

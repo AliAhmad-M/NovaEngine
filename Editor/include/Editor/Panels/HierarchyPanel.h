@@ -2,6 +2,7 @@
 #include <Core/ECS/ECS.h>
 #include <Editor/Context.h>
 #include <string>
+#include <unordered_set>
 #include <imgui.h>
 
 namespace Nova::Editor
@@ -66,6 +67,8 @@ namespace Nova::Editor
         EntityID m_pendingCreateParent = NO_PARENT;
         EntityID m_selectAnchor = NO_PARENT;
         EntityID m_pendingCollapse = NO_PARENT;
+        std::unordered_set<EntityID> m_expandAncestors;
+        EntityID m_scrollToEntity = INVALID_ENTITY;
 
         /**
          * @brief Synchronizes internal selection state with the editor context.

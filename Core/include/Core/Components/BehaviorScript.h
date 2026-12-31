@@ -1,35 +1,45 @@
 #pragma once
 #include <Core/Behavior/Behavior.h>
+#include <Core/Utilities/Json.h>
 #include <memory>
 #include <string>
 
 namespace Nova
 {
     /**
-     * @brief Stores script metadata and runtime instance for an entity behavior.
+     * @brief Stores script metadata, serialized exposed field values, and runtime instance for an entity behavior.
      */
     struct BehaviorScript
     {
-        /**
-         * @brief Constructs an empty behavior script component.
-         */
         BehaviorScript() = default;
-
-        /**
-         * @brief Moves a behavior script component.
-         */
-
         BehaviorScript(BehaviorScript&&) = default;
-
-        /**
-         * @brief Move-assigns a behavior script component.
-         * @return Reference to this component.
-         */
         BehaviorScript& operator=(BehaviorScript&&) = default;
 
         std::string               scriptPath;
         std::string               behaviorName;
+        Json                      serializedFields = Json::Object();
         std::unique_ptr<Behavior> instance;
         bool started = false;
+
+        /**
+         * @brief Captures live exposed field values from the active behavior instance into serializedFields.
+         */
+        void CaptureFields()
+        {
+            if (!instance) return;
+            JsonFieldWriter writer;
+            instance->ReflectFields(writer);
+            serializedFields = std::move(writer.data);
+        }
+
+        /**
+         * @brief Applies saved serializedFields onto the active behavior instance.
+         */
+        void ApplyFields()
+        {
+            if (!instance || !serializedFields.IsObject()) return;
+            JsonFieldReader reader(serializedFields);
+            instance->ReflectFields(reader);
+        }
     };
 }

@@ -25,16 +25,9 @@ using namespace Nova::Editor;
 // (entity id, parent id), in list order
 using HierarchyState = std::vector<std::pair<EntityID, EntityID>>;
 
-// Picks a Font Awesome icon that reflects what the entity is
-static const char* entityIcon(EntityID id)
+// Default cube icon for all entities in the hierarchy
+static const char* entityIcon(EntityID)
 {
-    ECS* ecs = Services::Fetch<ECS>();
-    if (!ecs) return ICON_FA_CUBE;
-    if (ecs->HasComponent<Camera2D>(id))       return ICON_FA_VIDEO;
-    if (ecs->HasComponent<Tilemap2D>(id))      return ICON_FA_TABLE_CELLS;
-    if (ecs->HasComponent<Sprite2D>(id))       return ICON_FA_IMAGE;
-    if (ecs->HasComponent<RigidBody2D>(id))    return ICON_FA_MAGNET;
-    if (ecs->HasComponent<BehaviorScript>(id)) return ICON_FA_FILE_CODE;
     return ICON_FA_CUBE;
 }
 
@@ -133,10 +126,13 @@ private:
 
         for (auto it = m_saved.rbegin(); it != m_saved.rend(); ++it)
         {
-            m_ecs->DeleteEntity(it->node.id);
+            const EntityID deletedId = it->node.id;
+            m_ecs->DeleteEntity(deletedId);
             list.erase(list.begin() + it->index);
-            if (m_ctx->selectedEntity == static_cast<int>(it->node.id))
-                m_ctx->selectedEntity = -1;
+            auto& sel = m_ctx->selection;
+            sel.erase(std::remove(sel.begin(), sel.end(), deletedId), sel.end());
+            if (m_ctx->selectedEntity == static_cast<int>(deletedId))
+                m_ctx->selectedEntity = sel.empty() ? -1 : static_cast<int>(sel.back());
         }
     }
 
@@ -208,9 +204,18 @@ void HierarchyPanel::Draw()
 
     processPending();
 
-    if (m_ctxRef->activeSceneRef && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)
-        && m_ctxRef->selectedEntity == -1)
-        ImGui::OpenPopup("HierarchyContextMenu");
+    if (m_ctxRef->activeSceneRef && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered())
+    {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift)
+        {
+            m_ctxRef->ClearSelection();
+            m_selectAnchor = NO_PARENT;
+        }
+        else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !m_ctxRef->HasSelection())
+        {
+            ImGui::OpenPopup("HierarchyContextMenu");
+        }
+    }
 
     drawContextMenu();
 
@@ -239,33 +244,67 @@ void HierarchyPanel::createEntity(EntityID parentId)
 
 bool HierarchyPanel::isSelected(EntityID id) const
 {
-    const auto& s = m_ctxRef->selection;
-    return std::find(s.begin(), s.end(), id) != s.end();
+    return m_ctxRef->IsSelected(id);
 }
 
 void HierarchyPanel::selectOnly(EntityID id)
 {
-    m_ctxRef->selection = { id };
-    m_ctxRef->selectedEntity = static_cast<int>(id);
+    m_ctxRef->SelectOnly(id, false);
     m_selectAnchor = id;
 }
 
-// Keeps the list valid when something else changes the selection (undo, tab switch, gizmo)
+// Keeps the list valid when something else changes the selection (undo, tab switch, viewport)
 void HierarchyPanel::syncSelection()
 {
     auto& ctx = *m_ctxRef;
     Scene* scene = ctx.activeSceneRef;
-    if (!scene || ctx.selectedEntity == -1) { ctx.selection.clear(); return; }
+    ctx.PruneSelection(scene);
 
-    EntityID primary = static_cast<EntityID>(ctx.selectedEntity);
-    if (!isSelected(primary)) ctx.selection = { primary };
+    if (!scene || !ctx.HasSelection())
+    {
+        ctx.revealSelectionInHierarchy = false;
+        m_expandAncestors.clear();
+        m_scrollToEntity = INVALID_ENTITY;
+        return;
+    }
 
-    ctx.selection.erase(std::remove_if(ctx.selection.begin(), ctx.selection.end(),
-        [scene](EntityID id) { return scene->FindEntity(id) == nullptr; }),
-        ctx.selection.end());
+    const EntityID primary = ctx.PrimarySelected();
+    if (m_selectAnchor == NO_PARENT || scene->FindEntity(m_selectAnchor) == nullptr)
+        m_selectAnchor = primary;
 
-    if (ctx.selection.empty()) ctx.selectedEntity = -1;
-    else if (!isSelected(primary)) ctx.selectedEntity = static_cast<int>(ctx.selection.back());
+    if (ctx.revealSelectionInHierarchy)
+    {
+        ctx.revealSelectionInHierarchy = false;
+        m_selectAnchor = primary;
+        m_expandAncestors.clear();
+        m_scrollToEntity = primary;
+
+        // Clear search filter if it would hide the newly picked entity from viewport
+        if (m_searchBuffer[0] != '\0')
+        {
+            if (const SceneEntity* target = scene->FindEntity(primary))
+            {
+                std::string name = target->name;
+                std::string search = m_searchBuffer;
+                std::transform(name.begin(), name.end(), name.begin(), ::tolower);
+                std::transform(search.begin(), search.end(), search.begin(), ::tolower);
+                if (name.find(search) == std::string::npos)
+                    m_searchBuffer[0] = '\0';
+            }
+        }
+
+        // Collect all ancestor IDs so drawEntityNode expands every collapsed parent
+        EntityID cur = primary;
+        const size_t maxSteps = scene->GetEntities().size() + 1;
+        for (size_t step = 0; step < maxSteps; ++step)
+        {
+            const SceneEntity* node = scene->FindEntity(cur);
+            if (!node || node->parentId == NO_PARENT)
+                break;
+            m_expandAncestors.insert(node->parentId);
+            cur = node->parentId;
+        }
+    }
 }
 
 void HierarchyPanel::handleClick(EntityID id)
@@ -298,17 +337,7 @@ void HierarchyPanel::handleClick(EntityID id)
 
     if (io.KeyCtrl)
     {
-        auto it = std::find(sel.begin(), sel.end(), id);
-        if (it != sel.end())
-        {
-            sel.erase(it);
-            m_ctxRef->selectedEntity = sel.empty() ? -1 : static_cast<int>(sel.back());
-        }
-        else
-        {
-            sel.push_back(id);
-            m_ctxRef->selectedEntity = static_cast<int>(id);
-        }
+        m_ctxRef->ToggleSelection(id, false);
         m_selectAnchor = id;
         return;
     }
@@ -531,7 +560,16 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
         ImVec2(ImGui::GetStyle().FramePadding.x, padY));
 
+    if (m_expandAncestors.erase(node.id) > 0)
+        ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+
     bool open = ImGui::TreeNodeEx("##node", treeFlags);
+
+    if (m_scrollToEntity == node.id)
+    {
+        ImGui::SetScrollHereY(0.5f);
+        m_scrollToEntity = INVALID_ENTITY;
+    }
 
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(3);
@@ -651,12 +689,12 @@ void HierarchyPanel::drawEntityNode(SceneEntity& node, std::vector<SceneEntity>&
 
         if (ImGui::MenuItem("Copy", "Ctrl+C"))
         {
-            m_ctxRef->selectedEntity = static_cast<int>(node.id);
+            if (!selected) selectOnly(node.id);
             CopySelected();
         }
         if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
         {
-            m_ctxRef->selectedEntity = static_cast<int>(node.id);
+            if (!selected) selectOnly(node.id);
             m_duplicateRequested = true;   // done later so the list isn't modified while drawing
         }
 

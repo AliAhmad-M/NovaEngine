@@ -24,8 +24,19 @@ namespace Nova
 		void OnEntityRemoved(EntityID e) override {}
 		void OnAllEntitiesRemoved() override {}
 
+		/**
+		 * @brief Overrides the viewport size used by CameraSystem2D (0, 0 reverts to window size).
+		 */
+		void SetViewportOverride(int width, int height)
+		{
+			m_viewportOverrideW = width;
+			m_viewportOverrideH = height;
+		}
+
 	private:
 		Window* m_windowRef;
 		ECS* m_ecsRef;
+		int m_viewportOverrideW = 0;
+		int m_viewportOverrideH = 0;
 	};
 }

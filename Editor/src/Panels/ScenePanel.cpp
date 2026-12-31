@@ -1,4 +1,5 @@
 #include <Editor/Panels/ScenePanel.h>
+#include <imgui_internal.h>
 #include <Editor/Theme.h>
 #include <Editor/EditorIcons.h>
 #include <Editor/Scene/SceneSerializer.h>
@@ -6,11 +7,16 @@
 #include <Editor/Project/ProjectSettings.h>
 #include <Core/Services.h>
 #include <Core/Components.h>
+#include <Core/Systems/ScriptSystem.h>
+#include <Runtime/Systems/TransformSystem2D.h>
 #include <Platform/Window.h>
+#include <Graphics/Components.h>
 #include <Physics/Components.h>
 #include <World/Components.h>
 #include <cstdio>
 #include <cmath>
+#include <limits>
+#include <unordered_set>
 #include <algorithm>
 #include <filesystem>
 #include <glad/glad.h>
@@ -38,16 +44,368 @@ struct GizmoState
     WorldTransform2D world;
 };
 
-static bool       s_gizmoDragging = false;
-static EntityID   s_gizmoEntity{};
-static Scene* s_gizmoScene = nullptr;
-static GizmoState s_gizmoBefore{};
+struct GizmoRootSnapshot
+{
+    EntityID id = INVALID_ENTITY;
+    Transform2D beforeLocal;
+    WorldTransform2D beforeWorld;
+    Vector2 beforeCenter = Vector2::ZERO;
+    Vector2 beforeHalfSize = Vector2::ZERO; // center - world.position at drag start
+};
+
+struct GizmoUndoEntry
+{
+    EntityID id = INVALID_ENTITY;
+    GizmoState before;
+    GizmoState after;
+};
+
+static bool                            s_gizmoDragging = false;
+static bool                            s_gizmoIsMulti = false;
+static Scene*                          s_gizmoScene = nullptr;
+static Vector2                         s_gizmoDragPivot = Vector2::ZERO;
+static float                           s_gizmoGroupMatrix[16] = {};
+static std::vector<GizmoRootSnapshot>  s_gizmoSnapshots;
 
 static void applyGizmoState(ECS* ecs, EntityID id, const GizmoState& s)
 {
-    if (!ecs->EntityExists(id)) return;
+    if (!ecs || !ecs->EntityExists(id)) return;
     if (auto* t = ecs->GetComponent<Transform2D>(id)) *t = s.local;
-    if (auto* w = ecs->GetComponent<WorldTransform2D>(id)) *w = s.world;
+    if (auto* w = ecs->GetComponent<WorldTransform2D>(id))
+    {
+        w->position = s.world.position;
+        w->rotation = s.world.rotation;
+        w->scale = s.world.scale;
+        w->version++;
+    }
+}
+
+static void applyGizmoBatch(ECS* ecs, const std::vector<GizmoUndoEntry>& entries, bool useAfter)
+{
+    if (!ecs) return;
+    for (const auto& entry : entries)
+        applyGizmoState(ecs, entry.id, useAfter ? entry.after : entry.before);
+    if (auto ts = ecs->GetSystem<TransformSystem2D>())
+        ts->Update();
+}
+
+namespace
+{
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    constexpr float kIconHalfPx = 12.0f;
+    constexpr float kBoxDragThresholdPx = 5.0f;
+    constexpr float kOverlapCycleTolerancePx = 4.0f;
+
+    struct EntityOBB
+    {
+        EntityID entity = INVALID_ENTITY;
+        Vector2  center = Vector2::ZERO;
+        Vector2  halfExtents = Vector2::ZERO;
+        float    rotationDeg = 0.0f;
+        Vector2  corners[4]{};
+        float    depth = 0.0f;
+        size_t   sceneOrder = 0;
+        bool     isIconOnly = false;
+        bool     isTilemap = false;
+        bool     isCircle = false;
+        float    circleRadius = 0.0f;
+    };
+
+    bool ComputeEntityBounds(ECS* ecs, EntityID id, size_t sceneOrder, float zoom, EntityOBB& out)
+    {
+        if (!ecs || !ecs->EntityExists(id))
+            return false;
+
+        WorldTransform2D world;
+        if (const WorldTransform2D* wt = ecs->GetComponent<WorldTransform2D>(id))
+            world = *wt;
+        else if (const Transform2D* lt = ecs->GetComponent<Transform2D>(id))
+        {
+            world.position = lt->position;
+            world.rotation = lt->rotation;
+            world.scale = lt->scale;
+        }
+        else
+        {
+            return false;
+        }
+
+        out = {};
+        out.entity = id;
+        out.sceneOrder = sceneOrder;
+
+        const Sprite2D* sprite = ecs->GetComponent<Sprite2D>(id);
+        const Tilemap2D* tilemap = ecs->GetComponent<Tilemap2D>(id);
+        const RigidBody2D* rb = ecs->GetComponent<RigidBody2D>(id);
+
+        bool hasVisual = false;
+
+        if (sprite && sprite->texture &&
+            sprite->texture->GetWidth() > 0 && sprite->texture->GetHeight() > 0)
+        {
+            const int texW = sprite->texture->GetWidth();
+            const int texH = sprite->texture->GetHeight();
+            const int hframes = (sprite->hframes > 1) ? sprite->hframes : 1;
+            const int vframes = (sprite->vframes > 1) ? sprite->vframes : 1;
+            const int frameW = (hframes == 1 && vframes == 1) ? texW : (texW / hframes);
+            const int frameH = (hframes == 1 && vframes == 1) ? texH : (texH / vframes);
+
+            const float worldW = static_cast<float>(frameW) * world.scale.x;
+            const float worldH = static_cast<float>(frameH) * world.scale.y;
+
+            out.center = Vector2(world.position.x + worldW * 0.5f, world.position.y + worldH * 0.5f);
+            out.halfExtents = Vector2(std::abs(worldW) * 0.5f, std::abs(worldH) * 0.5f);
+            out.rotationDeg = world.rotation;
+            out.depth = static_cast<float>(sprite->zIndex);
+            if (sprite->applyYSort)
+            {
+                const float ySortOrigin = world.position.y + (worldH * 0.5f) + sprite->ySortOrigin;
+                out.depth += (ySortOrigin * (1.0f / 100000.0f));
+            }
+            hasVisual = (out.halfExtents.x > 1e-4f && out.halfExtents.y > 1e-4f);
+        }
+        else if (tilemap && tilemap->GetMapWidth() > 0 && tilemap->GetMapHeight() > 0 &&
+            tilemap->GetTileWidth() > 0 && tilemap->GetTileHeight() > 0)
+        {
+            const float pixelW = static_cast<float>(tilemap->GetMapWidth() * tilemap->GetTileWidth());
+            const float pixelH = static_cast<float>(tilemap->GetMapHeight() * tilemap->GetTileHeight());
+            const float worldW = pixelW * world.scale.x;
+            const float worldH = pixelH * world.scale.y;
+
+            out.center = Vector2(world.position.x + worldW * 0.5f, world.position.y + worldH * 0.5f);
+            out.halfExtents = Vector2(std::abs(worldW) * 0.5f, std::abs(worldH) * 0.5f);
+            out.rotationDeg = world.rotation;
+            out.depth = static_cast<float>(std::max(0, static_cast<int>(tilemap->GetLayers().size()) - 1));
+            out.isTilemap = true;
+            hasVisual = (out.halfExtents.x > 1e-4f && out.halfExtents.y > 1e-4f);
+        }
+        else if (rb)
+        {
+            out.center = Vector2(
+                world.position.x + rb->centerOffset.x * world.scale.x,
+                world.position.y + rb->centerOffset.y * world.scale.y);
+            out.rotationDeg = world.rotation;
+            out.depth = 0.0f;
+
+            if (rb->GetShape() == Shape2D::CIRCLE)
+            {
+                const float r = std::abs(rb->GetRadius()) *
+                    std::max(std::abs(world.scale.x), std::abs(world.scale.y));
+                out.isCircle = true;
+                out.circleRadius = r;
+                out.halfExtents = Vector2(r, r);
+                hasVisual = (r > 1e-4f);
+            }
+            else
+            {
+                out.halfExtents = Vector2(
+                    std::abs(rb->GetHalfWidth() * world.scale.x),
+                    std::abs(rb->GetHalfHeight() * world.scale.y));
+                hasVisual = (out.halfExtents.x > 1e-4f && out.halfExtents.y > 1e-4f);
+            }
+        }
+
+        if (!hasVisual)
+        {
+            const float safeZoom = (zoom > 1e-4f && std::isfinite(zoom)) ? zoom : 1.0f;
+            const float halfWorld = kIconHalfPx / safeZoom;
+            out.isIconOnly = true;
+            out.center = world.position;
+            out.halfExtents = Vector2(halfWorld, halfWorld);
+            out.rotationDeg = 0.0f;
+            out.depth = 0.0f;
+        }
+
+        const float rad = out.rotationDeg * kDegToRad;
+        const float c = std::cos(rad);
+        const float s = std::sin(rad);
+        const float hx = out.halfExtents.x;
+        const float hy = out.halfExtents.y;
+
+        auto makeCorner = [&](float lx, float ly)
+        {
+            return Vector2(
+                out.center.x + lx * c - ly * s,
+                out.center.y + lx * s + ly * c);
+        };
+
+        out.corners[0] = makeCorner(-hx, -hy);
+        out.corners[1] = makeCorner( hx, -hy);
+        out.corners[2] = makeCorner( hx,  hy);
+        out.corners[3] = makeCorner(-hx,  hy);
+        return true;
+    }
+
+    bool PointHitsOBB(const EntityOBB& obb, const Vector2& worldPt, const ImVec2& screenPt,
+        const ImVec2& imgMin, const Vector2& camOffset, float zoom)
+    {
+        if (obb.isIconOnly)
+        {
+            const float sx = imgMin.x + (obb.center.x - camOffset.x) * zoom;
+            const float sy = imgMin.y + (obb.center.y - camOffset.y) * zoom;
+            return std::abs(screenPt.x - sx) <= kIconHalfPx &&
+                   std::abs(screenPt.y - sy) <= kIconHalfPx;
+        }
+
+        const float dx = worldPt.x - obb.center.x;
+        const float dy = worldPt.y - obb.center.y;
+
+        if (obb.isCircle)
+            return (dx * dx + dy * dy) <= (obb.circleRadius * obb.circleRadius);
+
+        const float rad = obb.rotationDeg * kDegToRad;
+        const float c = std::cos(rad);
+        const float s = std::sin(rad);
+        const float lx =  dx * c + dy * s;
+        const float ly = -dx * s + dy * c;
+        return std::abs(lx) <= obb.halfExtents.x && std::abs(ly) <= obb.halfExtents.y;
+    }
+
+    bool WorldRectTouchesOBB(const EntityOBB& obb, float rMinX, float rMinY, float rMaxX, float rMaxY,
+        const ImVec2& sMin, const ImVec2& sMax, const ImVec2& imgMin, const Vector2& camOffset, float zoom)
+    {
+        if (obb.isIconOnly)
+        {
+            const float sx = imgMin.x + (obb.center.x - camOffset.x) * zoom;
+            const float sy = imgMin.y + (obb.center.y - camOffset.y) * zoom;
+            return (sx + kIconHalfPx >= sMin.x && sx - kIconHalfPx <= sMax.x &&
+                    sy + kIconHalfPx >= sMin.y && sy - kIconHalfPx <= sMax.y);
+        }
+
+        if (obb.isCircle)
+        {
+            const float cx = std::clamp(obb.center.x, rMinX, rMaxX);
+            const float cy = std::clamp(obb.center.y, rMinY, rMaxY);
+            const float dx = obb.center.x - cx;
+            const float dy = obb.center.y - cy;
+            return (dx * dx + dy * dy) <= (obb.circleRadius * obb.circleRadius);
+        }
+
+        // Axis 1 & 2: World X and World Y (OBB AABB vs selection AABB)
+        float oMinX = obb.corners[0].x, oMaxX = obb.corners[0].x;
+        float oMinY = obb.corners[0].y, oMaxY = obb.corners[0].y;
+        for (int i = 1; i < 4; ++i)
+        {
+            oMinX = std::min(oMinX, obb.corners[i].x);
+            oMaxX = std::max(oMaxX, obb.corners[i].x);
+            oMinY = std::min(oMinY, obb.corners[i].y);
+            oMaxY = std::max(oMaxY, obb.corners[i].y);
+        }
+        if (oMaxX < rMinX || oMinX > rMaxX || oMaxY < rMinY || oMinY > rMaxY)
+            return false;
+
+        // Axis 3 & 4: OBB local X and local Y (exact 2D SAT)
+        const float rad = obb.rotationDeg * kDegToRad;
+        const float c = std::cos(rad);
+        const float s = std::sin(rad);
+
+        const Vector2 rectCorners[4] = {
+            { rMinX, rMinY }, { rMaxX, rMinY }, { rMaxX, rMaxY }, { rMinX, rMaxY }
+        };
+
+        float minLX =  std::numeric_limits<float>::infinity();
+        float maxLX = -std::numeric_limits<float>::infinity();
+        float minLY =  std::numeric_limits<float>::infinity();
+        float maxLY = -std::numeric_limits<float>::infinity();
+        for (const auto& rc : rectCorners)
+        {
+            const float dx = rc.x - obb.center.x;
+            const float dy = rc.y - obb.center.y;
+            const float lx =  dx * c + dy * s;
+            const float ly = -dx * s + dy * c;
+            minLX = std::min(minLX, lx);
+            maxLX = std::max(maxLX, lx);
+            minLY = std::min(minLY, ly);
+            maxLY = std::max(maxLY, ly);
+        }
+
+        if (maxLX < -obb.halfExtents.x || minLX > obb.halfExtents.x)
+            return false;
+        if (maxLY < -obb.halfExtents.y || minLY > obb.halfExtents.y)
+            return false;
+
+        return true;
+    }
+
+    // Sort top-most drawn entity first for overlap picking
+    bool HitTopMostFirst(const EntityOBB& a, const EntityOBB& b)
+    {
+        if (a.isIconOnly != b.isIconOnly)
+            return a.isIconOnly;
+        if (std::abs(a.depth - b.depth) > 1e-6f)
+            return a.depth > b.depth;
+        if (a.isTilemap != b.isTilemap)
+            return !a.isTilemap;
+        return a.sceneOrder > b.sceneOrder;
+    }
+
+    const WorldTransform2D* GetEffectiveParentWorld(ECS* ecs, EntityID id)
+    {
+        if (!ecs || ecs->HasComponent<RigidBody2D>(id))
+            return nullptr;
+        if (const Parent* parent = ecs->GetComponent<Parent>(id))
+        {
+            if (ecs->EntityExists(parent->id) && ecs->HasComponent<Transform2D>(parent->id))
+                return ecs->GetComponent<WorldTransform2D>(parent->id);
+        }
+        return nullptr;
+    }
+
+    bool HasSelectedTransformAncestor(ECS* ecs, EntityID id, const std::unordered_set<EntityID>& selectedSet)
+    {
+        if (!ecs || ecs->HasComponent<RigidBody2D>(id))
+            return false;
+
+        EntityID cur = id;
+        for (int depth = 0; depth < 64; ++depth)
+        {
+            if (ecs->HasComponent<RigidBody2D>(cur))
+                return false;
+            const Parent* parent = ecs->GetComponent<Parent>(cur);
+            if (!parent || !ecs->EntityExists(parent->id) || !ecs->HasComponent<Transform2D>(parent->id))
+                return false;
+            if (selectedSet.count(parent->id))
+                return true;
+            cur = parent->id;
+        }
+        return false;
+    }
+
+    void WriteWorldToLocal(ECS* ecs, EntityID id, const WorldTransform2D& newWorld)
+    {
+        Transform2D* local = ecs->GetComponent<Transform2D>(id);
+        WorldTransform2D* world = ecs->GetComponent<WorldTransform2D>(id);
+        if (!local || !world) return;
+
+        const WorldTransform2D* parentWorld = GetEffectiveParentWorld(ecs, id);
+        if (parentWorld)
+        {
+            const float dx = newWorld.position.x - parentWorld->position.x;
+            const float dy = newWorld.position.y - parentWorld->position.y;
+            const float rad = parentWorld->rotation * kDegToRad;
+            const float c = std::cos(rad);
+            const float s = std::sin(rad);
+            const float unrotX = dx * c + dy * s;
+            const float unrotY = -dx * s + dy * c;
+            local->position.x = (std::abs(parentWorld->scale.x) > 1e-6f) ? (unrotX / parentWorld->scale.x) : 0.0f;
+            local->position.y = (std::abs(parentWorld->scale.y) > 1e-6f) ? (unrotY / parentWorld->scale.y) : 0.0f;
+            local->rotation = newWorld.rotation - parentWorld->rotation;
+            local->scale.x = (std::abs(parentWorld->scale.x) > 1e-6f) ? (newWorld.scale.x / parentWorld->scale.x) : newWorld.scale.x;
+            local->scale.y = (std::abs(parentWorld->scale.y) > 1e-6f) ? (newWorld.scale.y / parentWorld->scale.y) : newWorld.scale.y;
+        }
+        else
+        {
+            local->position = newWorld.position;
+            local->rotation = newWorld.rotation;
+            local->scale = newWorld.scale;
+        }
+
+        world->position = newWorld.position;
+        world->rotation = newWorld.rotation;
+        world->scale = newWorld.scale;
+        world->version++;
+    }
 }
 void ScenePanel::createFBO(int w, int h)
 {
@@ -88,18 +446,27 @@ void ScenePanel::destroyFBO()
 
 void ScenePanel::buildAndRunGame()
 {
+    BuildStandaloneGame(true);
+}
+
+void ScenePanel::BuildStandaloneGame(bool launchAfter)
+{
     if (m_building)
         return;
 
-    // Save scene before building
-    if (m_ctxRef->onSaveScene)
+    // Save scene before building (only in Edit mode so Play-mode changes aren't saved!)
+    if (!m_ctxRef->IsPlaying() && m_ctxRef->onSaveScene)
         m_ctxRef->onSaveScene();
 
     m_focusBuildOutputOnce = true;
-    if (!BuildOnly([this](bool succeeded)
+    if (!BuildOnly([this, launchAfter](bool succeeded)
         {
             if (succeeded)
-                launchBuiltGame();
+            {
+                Debug::LogInfo("[Build] Standalone Game.exe built successfully.");
+                if (launchAfter)
+                    launchBuiltGame();
+            }
         }))
     {
         appendBuildLog("[ERROR] A build is already running or no project is open.\n");
@@ -108,27 +475,29 @@ void ScenePanel::buildAndRunGame()
 
 bool ScenePanel::BuildOnly(std::function<void(bool)> onComplete)
 {
-    return startBuild(false, std::move(onComplete));
+    return startBuild(false, true, std::move(onComplete));
 }
 
-void ScenePanel::BuildScriptsNow(std::function<void(bool)> onComplete)
+void ScenePanel::BuildScriptsNow(std::function<void(bool)> onComplete, bool forceConfigure)
 {
     if (m_building || m_scriptBuildPending)
     {
         m_scriptBuildPending = true;
+        m_scriptBuildForceConfigure = m_scriptBuildForceConfigure || forceConfigure;
         m_scriptBuildDue = std::chrono::steady_clock::now();
         if (onComplete)
             m_scriptBuildCompletions.push_back(std::move(onComplete));
         return;
     }
 
-    startBuild(true, std::move(onComplete));
+    startBuild(true, forceConfigure, std::move(onComplete));
 }
 
-void ScenePanel::RequestScriptBuild()
+void ScenePanel::RequestScriptBuild(bool forceConfigure)
 {
     m_scriptBuildPending = true;
-    m_scriptBuildDue = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+    m_scriptBuildForceConfigure = m_scriptBuildForceConfigure || forceConfigure;
+    m_scriptBuildDue = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
 }
 
 void ScenePanel::PollBuild()
@@ -148,18 +517,50 @@ void ScenePanel::PollBuild()
             m_buildThread.join();
         m_building = false;
 
+        std::string fullLog;
+        {
+            std::lock_guard<std::mutex> lock(m_buildLogMutex);
+            fullLog = m_buildLog;
+        }
+
+        // Parse compiler/linker diagnostics for Console & Code Editor
+        auto diagnostics = ScriptHost::ParseBuildDiagnostics(fullLog);
+        if (m_ctxRef)
+            m_ctxRef->diagnostics = diagnostics;
+
+        if (!succeeded)
+        {
+            int errorCount = 0;
+            for (const auto& d : diagnostics)
+            {
+                if (!d.isError) continue;
+                ++errorCount;
+                if (!d.file.empty() && d.line > 0)
+                    Debug::LogError("%s(%d): %s", d.file.c_str(), d.line, d.message.c_str());
+                else
+                    Debug::LogError("%s", d.message.c_str());
+            }
+            if (errorCount == 0)
+                Debug::LogError("[Build] Compilation failed. See Build Output for details.");
+        }
+
+        const bool wasScriptsOnly = m_lastBuildWasScriptsOnly;
         auto completion = std::move(m_buildCompletion);
         if (completion)
             completion(succeeded);
+        if (wasScriptsOnly && onScriptsBuildFinished)
+            onScriptsBuildFinished(succeeded);
     }
 
     if (!m_building && m_scriptBuildPending &&
         std::chrono::steady_clock::now() >= m_scriptBuildDue)
     {
         m_scriptBuildPending = false;
+        const bool forceCfg = m_scriptBuildForceConfigure;
+        m_scriptBuildForceConfigure = false;
         auto callbacks = std::move(m_scriptBuildCompletions);
         m_scriptBuildCompletions.clear();
-        startBuild(true, [callbacks = std::move(callbacks)](bool buildSucceeded)
+        startBuild(true, forceCfg, [callbacks = std::move(callbacks)](bool buildSucceeded)
             {
                 for (const auto& callback : callbacks)
                     if (callback) callback(buildSucceeded);
@@ -220,7 +621,7 @@ void ScenePanel::launchBuiltGame()
     appendBuildLog("Launching: " + exePath.string() + "\n");
 }
 
-bool ScenePanel::startBuild(bool scriptsOnly, std::function<void(bool)> onComplete)
+bool ScenePanel::startBuild(bool scriptsOnly, bool forceConfigure, std::function<void(bool)> onComplete)
 {
     if (m_building)
         return false;
@@ -238,8 +639,13 @@ bool ScenePanel::startBuild(bool scriptsOnly, std::function<void(bool)> onComple
     const std::filesystem::path sdkDir = std::filesystem::absolute(ProjectManager::SdkDir());
     const std::filesystem::path exePath = buildDir / "bin" / "Release" / "Game.exe";
     const std::string configuration = "Release";
+    const std::string pdbSuffix = scriptsOnly ? ScriptHost::NextPdbSuffix() : std::string();
+
+    std::error_code cacheEc;
+    const bool needsConfigure = forceConfigure || !std::filesystem::exists(buildDir / "CMakeCache.txt", cacheEc);
 
     m_building = true;
+    m_lastBuildWasScriptsOnly = scriptsOnly;
     m_buildCompletion = std::move(onComplete);
     {
         std::lock_guard<std::mutex> lock(m_buildLogMutex);
@@ -256,7 +662,10 @@ bool ScenePanel::startBuild(bool scriptsOnly, std::function<void(bool)> onComple
 
     m_buildThread = std::thread(
         [this,
+        project,
         scriptsOnly,
+        needsConfigure,
+        pdbSuffix,
         root,
         buildDir,
         sdkDir,
@@ -282,80 +691,58 @@ bool ScenePanel::startBuild(bool scriptsOnly, std::function<void(bool)> onComple
                     m_buildLogScrollToBottom = true;
                 };
 
-            // Configure the project
+            if (scriptsOnly)
+                ScriptHost::CleanupStaleArtifacts(project);
 
-            std::string configureCmd =
-                "cmake"
-                " -S \"" + root.string() + "\""
-                " -B \"" + buildDir.string() + "\""
-                " -DNOVA_SDK_DIR=\"" + sdkDir.string() + "\"";
-
-            appendLog(
-                "\n[Configure]\n" +
-                configureCmd +
-                "\n\n");
-
+            // Configure the project only when needed (first build or explicit reconfigure)
+            if (needsConfigure)
             {
+                std::string configureCmd =
+                    "cmake"
+                    " -S \"" + root.string() + "\""
+                    " -B \"" + buildDir.string() + "\""
+                    " -DNOVA_SDK_DIR=\"" + sdkDir.string() + "\"";
+
+                appendLog(
+                    "\n[Configure]\n" +
+                    configureCmd +
+                    "\n\n");
+
                 SECURITY_ATTRIBUTES sa{};
-                sa.nLength =
-                    sizeof(sa);
+                sa.nLength = sizeof(sa);
                 sa.bInheritHandle = TRUE;
 
                 HANDLE hRead = nullptr;
                 HANDLE hWrite = nullptr;
 
-                if (!CreatePipe(
-                    &hRead,
-                    &hWrite,
-                    &sa,
-                    0))
+                if (!CreatePipe(&hRead, &hWrite, &sa, 0))
                 {
-                    appendLog(
-                        "[ERROR] Failed to create pipe.\n");
-
+                    appendLog("[ERROR] Failed to create pipe.\n");
                     finishBuild(false);
                     return;
                 }
 
-                SetHandleInformation(
-                    hRead,
-                    HANDLE_FLAG_INHERIT,
-                    0);
+                SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
                 STARTUPINFOA si{};
                 si.cb = sizeof(si);
                 si.hStdOutput = hWrite;
                 si.hStdError = hWrite;
-                si.dwFlags =
-                    STARTF_USESTDHANDLES |
-                    STARTF_USESHOWWINDOW;
+                si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
                 si.wShowWindow = SW_HIDE;
 
                 PROCESS_INFORMATION pi{};
+                std::string cmdLine = configureCmd;
 
-                std::string cmdLine =
-                    configureCmd;
-
-                bool launched =
-                    CreateProcessA(
-                        nullptr,
-                        cmdLine.data(),
-                        nullptr,
-                        nullptr,
-                        TRUE,
-                        CREATE_NO_WINDOW,
-                        nullptr,
-                        root.string().c_str(),
-                        &si,
-                        &pi);
+                bool launched = CreateProcessA(
+                    nullptr, cmdLine.data(), nullptr, nullptr, TRUE,
+                    CREATE_NO_WINDOW, nullptr, root.string().c_str(), &si, &pi);
 
                 CloseHandle(hWrite);
 
                 if (!launched)
                 {
-                    appendLog(
-                        "[ERROR] Failed to run CMake configure.\n");
-
+                    appendLog("[ERROR] Failed to run CMake configure.\n");
                     CloseHandle(hRead);
                     finishBuild(false);
                     return;
@@ -363,60 +750,45 @@ bool ScenePanel::startBuild(bool scriptsOnly, std::function<void(bool)> onComple
 
                 char buffer[512];
                 DWORD bytesRead = 0;
-
-                while (ReadFile(
-                    hRead,
-                    buffer,
-                    sizeof(buffer) - 1,
-                    &bytesRead,
-                    nullptr) &&
-                    bytesRead > 0)
+                while (ReadFile(hRead, buffer, sizeof(buffer) - 1, &bytesRead, nullptr) && bytesRead > 0)
                 {
                     buffer[bytesRead] = '\0';
                     appendLog(buffer);
                 }
 
                 CloseHandle(hRead);
-
-                WaitForSingleObject(
-                    pi.hProcess,
-                    INFINITE);
+                WaitForSingleObject(pi.hProcess, INFINITE);
 
                 DWORD exitCode = 0;
-
-                GetExitCodeProcess(
-                    pi.hProcess,
-                    &exitCode);
-
+                GetExitCodeProcess(pi.hProcess, &exitCode);
                 CloseHandle(pi.hProcess);
                 CloseHandle(pi.hThread);
 
                 if (exitCode != 0)
                 {
-                    appendLog(
-                        "\n[ERROR] CMake configure failed.\n");
-
+                    appendLog("\n[ERROR] CMake configure failed.\n");
                     finishBuild(false);
                     return;
                 }
             }
 
             // Build the requested target. CMake keeps this incremental.
-
             std::string buildCmd =
                 "cmake"
-                " --build \"" +
-                buildDir.string() +
-                "\""
-                " --config " +
-                configuration;
+                " --build \"" + buildDir.string() + "\""
+                " --config " + configuration;
             if (scriptsOnly)
+            {
                 buildCmd += " --target GameScripts";
+                if (!pdbSuffix.empty())
+                    buildCmd += " -- /p:NOVA_PDB_SUFFIX=" + pdbSuffix;
+            }
+            else
+            {
+                buildCmd += " --target Game";
+            }
 
-            appendLog(
-                "\n[Build]\n" +
-                buildCmd +
-                "\n\n");
+            appendLog("\n[Build]\n" + buildCmd + "\n\n");
 
             {
                 SECURITY_ATTRIBUTES sa{};
@@ -652,15 +1024,193 @@ static bool iconButton(const char* icon, const ImVec2& size)
     return clicked;
 }
 
+void ScenePanel::Play()
+{
+    if (!m_ctxRef || m_ctxRef->IsPlaying())
+        return;
+
+    if (m_activeTab < 0 || m_activeTab >= static_cast<int>(m_sceneTabs.size()) || !m_ctxRef->activeSceneRef)
+        return;
+
+    resetViewportSelectionState();
+    s_gizmoDragging = false;
+    s_gizmoSnapshots.clear();
+
+    SceneTab& tab = m_sceneTabs[m_activeTab];
+
+    // Capture exact pre-Play scene snapshot in memory (without modifying the .nvsn file on disk)
+    SceneSerializer serializer;
+    m_playSnapshot = serializer.SerializeToJson(*tab.scene);
+    m_prePlayDirty = tab.isDirty;
+    m_prePlaySelectedEntity = m_ctxRef->selectedEntity;
+    m_prePlaySelection = m_ctxRef->selection;
+    m_prePlayCamOffset = m_editorCamera.GetOffset();
+    m_prePlayCamZoom = m_editorCamera.GetZoom();
+
+    // Find selected entity index so we can remap selection cleanly if IDs re-index
+    int selectedIdx = -1;
+    if (m_prePlaySelectedEntity >= 0)
+    {
+        const auto& ents = tab.scene->GetEntities();
+        for (size_t i = 0; i < ents.size(); ++i)
+        {
+            if (static_cast<int>(ents[i].id) == m_prePlaySelectedEntity)
+            {
+                selectedIdx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    // Apply project input bindings & physics settings before loading the Play world
+    if (onBeforeEnterPlay)
+        onBeforeEnterPlay();
+
+    // Destroy any Edit-mode behavior instances before rebuilding world
+    if (auto scriptSys = m_ecsRef->GetSystem<ScriptSystem>())
+        scriptSys->DestroyAllInstances();
+
+    std::vector<LoadedEntity> loaded;
+    if (!m_sceneManagerRef->GetLoader()->LoadFromJson(m_playSnapshot, &loaded))
+    {
+        Debug::LogError("[Play] Failed to initialize Play scene from snapshot.");
+        m_playSnapshot.Clear();
+        return;
+    }
+
+    tab.scene->GetEntities().clear();
+    for (const auto& e : loaded)
+        tab.scene->AddEntity(e.id, e.name, e.parentId);
+
+    if (m_sceneManagerRef)
+    {
+        m_sceneManagerRef->RequestSceneChange("");
+        m_sceneManagerRef->SetCurrentScenePath(tab.filePath);
+    }
+
+    // Re-apply physics settings (Box2D world was recreated by DeleteAllEntities)
+    if (onBeforeEnterPlay)
+        onBeforeEnterPlay();
+
+    m_ctxRef->selection.clear();
+    if (selectedIdx >= 0 && selectedIdx < static_cast<int>(loaded.size()))
+    {
+        m_ctxRef->selectedEntity = static_cast<int>(loaded[selectedIdx].id);
+        m_ctxRef->selection.push_back(loaded[selectedIdx].id);
+    }
+    else
+    {
+        m_ctxRef->selectedEntity = -1;
+    }
+
+    m_stepRequested = false;
+    m_ctxRef->playMode = PlayMode::Playing;
+    ImGui::ClearActiveID();
+    ImGui::SetWindowFocus(NOVA_WIN_SCENE);
+    Debug::LogInfo("[Play] Play mode started.");
+}
+
+void ScenePanel::TogglePause()
+{
+    if (!m_ctxRef || !m_ctxRef->IsPlaying())
+        return;
+
+    if (m_ctxRef->playMode == PlayMode::Playing)
+    {
+        m_ctxRef->playMode = PlayMode::Paused;
+        Debug::LogInfo("[Play] Paused.");
+    }
+    else
+    {
+        m_ctxRef->playMode = PlayMode::Playing;
+        Debug::LogInfo("[Play] Resumed.");
+    }
+}
+
+void ScenePanel::StepFrame()
+{
+    if (!m_ctxRef || !m_ctxRef->IsPlaying())
+        return;
+
+    m_ctxRef->playMode = PlayMode::Paused;
+    m_stepRequested = true;
+}
+
+bool ScenePanel::ConsumeStepRequest()
+{
+    const bool req = m_stepRequested;
+    m_stepRequested = false;
+    return req;
+}
+
+void ScenePanel::Stop()
+{
+    if (!m_ctxRef || !m_ctxRef->IsPlaying())
+        return;
+
+    // 1. Call OnDestroy() on all active runtime behaviors
+    if (m_sceneManagerRef)
+        m_sceneManagerRef->RequestSceneChange("");
+    if (auto scriptSys = m_ecsRef->GetSystem<ScriptSystem>())
+        scriptSys->DestroyAllInstances();
+
+    m_stepRequested = false;
+    m_ctxRef->playMode = PlayMode::Edit;
+
+    // 2. Restore exact pre-Play scene snapshot
+    if (m_activeTab >= 0 && m_activeTab < static_cast<int>(m_sceneTabs.size()) &&
+        m_ctxRef->activeSceneRef && m_playSnapshot.IsObject())
+    {
+        SceneTab& tab = m_sceneTabs[m_activeTab];
+        std::vector<LoadedEntity> loaded;
+        if (m_sceneManagerRef->GetLoader()->LoadFromJson(m_playSnapshot, &loaded))
+        {
+            tab.scene->GetEntities().clear();
+            for (const auto& e : loaded)
+                tab.scene->AddEntity(e.id, e.name, e.parentId);
+            m_ecsOwner = tab.scene.get();
+        }
+        else
+        {
+            Debug::LogError("[Play] Failed to restore scene snapshot on Stop.");
+        }
+
+        tab.isDirty = m_prePlayDirty;
+
+        // Restore selection safely
+        m_ctxRef->selectedEntity = -1;
+        m_ctxRef->selection.clear();
+        if (m_prePlaySelectedEntity >= 0 && m_ecsRef->EntityExists(static_cast<EntityID>(m_prePlaySelectedEntity)))
+            m_ctxRef->selectedEntity = m_prePlaySelectedEntity;
+        for (EntityID id : m_prePlaySelection)
+            if (m_ecsRef->EntityExists(id))
+                m_ctxRef->selection.push_back(id);
+    }
+
+    m_editorCamera.SetOffset(m_prePlayCamOffset);
+    m_editorCamera.SetZoom(m_prePlayCamZoom);
+    m_playSnapshot.Clear();
+
+    Debug::LogInfo("[Play] Play mode stopped; scene restored.");
+}
+
 void ScenePanel::drawTabBar()
 {
     if (m_sceneTabs.empty()) return;
+
+    const bool playing = m_ctxRef && m_ctxRef->IsPlaying();
+    if (playing)
+        ImGui::BeginDisabled();
 
     ImGuiTabBarFlags tabFlags = ImGuiTabBarFlags_Reorderable |
         ImGuiTabBarFlags_AutoSelectNewTabs |
         ImGuiTabBarFlags_FittingPolicyScroll;
 
-    if (!ImGui::BeginTabBar("##SceneTabs", tabFlags)) return;
+    if (!ImGui::BeginTabBar("##SceneTabs", tabFlags))
+    {
+        if (playing) ImGui::EndDisabled();
+        return;
+    }
 
     for (int i = 0; i < (int)m_sceneTabs.size(); i++)
     {
@@ -678,10 +1228,12 @@ void ScenePanel::drawTabBar()
             m_tabToSelect = -1;
         }
 
+        const bool isActiveTab = (m_activeTab == i);
+        ImGui::PushStyleColor(ImGuiCol_Text, isActiveTab ? Theme::OnAccent() : Theme::Rgb(165, 168, 175));
         bool open = true;
         if (ImGui::BeginTabItem(label, &open, itemFlags))
         {
-            if (m_activeTab != i)
+            if (m_activeTab != i && !playing)
             {
                 m_activeTab = i;
                 onTabChanged(i);
@@ -698,8 +1250,9 @@ void ScenePanel::drawTabBar()
             m_ctxRef->activeSceneRef = tab.scene.get();
             ImGui::EndTabItem();
         }
+        ImGui::PopStyleColor();
 
-        if (!open)
+        if (!open && !playing)
         {
             if (tab.isDirty)
             {
@@ -715,6 +1268,8 @@ void ScenePanel::drawTabBar()
     }
 
     ImGui::EndTabBar();
+    if (playing)
+        ImGui::EndDisabled();
     drawClosePrompt();
 }
 
@@ -783,6 +1338,11 @@ void ScenePanel::drawSceneToolBar()
             ImGui::SameLine(0.0f, 10.0f);
         };
 
+    const bool isPlaying = m_ctxRef && m_ctxRef->IsPlaying();
+    const bool isPaused  = m_ctxRef && m_ctxRef->playMode == PlayMode::Paused;
+    const bool hasScene  = HasOpenScenes() && m_activeTab >= 0;
+
+    ImGui::BeginDisabled(isPlaying);
     if (toolBtn(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, m_gizmoOp == ImGuizmo::TRANSLATE, "Translate (W)"))
         m_gizmoOp = ImGuizmo::TRANSLATE;
     ImGui::SameLine(0.0f, 2.0f);
@@ -795,7 +1355,7 @@ void ScenePanel::drawSceneToolBar()
     ImGui::SameLine(0.0f, 6.0f);
 
     bool isLocal = (m_gizmoMode == ImGuizmo::LOCAL);
-    if (ImGui::Button(isLocal ? ICON_FA_CUBE "  Local" : ICON_FA_GLOBE "  World", ImVec2(88.0f, kBtnH))) // CHANGED
+    if (ImGui::Button(isLocal ? ICON_FA_CUBE "  Local" : ICON_FA_GLOBE "  World", ImVec2(88.0f, kBtnH)))
         m_gizmoMode = isLocal ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Toggle Local/World space coordinate system");
@@ -808,36 +1368,96 @@ void ScenePanel::drawSceneToolBar()
     toggleBtn(ICON_FA_VIDEO, m_showCameraBounds, "Show camera viewport and bounds");
 
     groupSeparator();
-    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene", ImVec2(0.0f, kBtnH))) // CHANGED
+    if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene", ImVec2(0.0f, kBtnH)))
         NewScene();
+    ImGui::EndDisabled();
 
-    const char* buildLabel = m_building ? ICON_FA_SPINNER "  Building..." : ICON_FA_PLAY "  Build & Run";
-    const char* compileLabel = m_building ? ICON_FA_SPINNER "  Compiling..." : ICON_FA_CODE "  Compile Scripts";
+    // Play-in-Editor transport controls: Play/Stop, Pause, Step
+    groupSeparator();
+    {
+        ImGui::BeginDisabled(!hasScene);
+        if (!isPlaying)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Success());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::SuccessHover());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::SuccessActive());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+            if (ImGui::Button(ICON_FA_PLAY "  Play", ImVec2(0.0f, kBtnH)))
+                Play();
+            ImGui::PopStyleColor(4);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Play in Editor (F5)");
+        }
+        else
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::DangerFill());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::DangerFillHover());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::DangerFillActive());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+            if (ImGui::Button(ICON_FA_STOP "  Stop", ImVec2(0.0f, kBtnH)))
+                Stop();
+            ImGui::PopStyleColor(4);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Stop Play Mode and restore scene (Shift+F5)");
+        }
+        ImGui::EndDisabled();
+
+        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::BeginDisabled(!isPlaying);
+        if (isPaused)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::WarnColor());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::WarnColor());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::WarnColor());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+        }
+        if (iconButton(ICON_FA_PAUSE, ImVec2(kIconW, kBtnH)))
+            TogglePause();
+        if (isPaused)
+            ImGui::PopStyleColor(4);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(isPaused ? "Resume (F6)" : "Pause (F6)");
+
+        ImGui::SameLine(0.0f, 2.0f);
+        if (iconButton(ICON_FA_FORWARD_STEP, ImVec2(kIconW, kBtnH)))
+            StepFrame();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Step 1 Frame (F10)");
+        ImGui::EndDisabled();
+    }
+
+    const char* compileLabel = m_building ? ICON_FA_SPINNER "  Compiling..." : ICON_FA_CODE "  Compile";
+    const char* buildLabel   = m_building ? ICON_FA_SPINNER "  Building..."  : ICON_FA_HAMMER "  Build";
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float buildW = ImGui::CalcTextSize(buildLabel).x + st.FramePadding.x * 2.0f;
     const float compileW = ImGui::CalcTextSize(compileLabel).x + st.FramePadding.x * 2.0f;
-    const float rightX = ImGui::GetWindowContentRegionMax().x - buildW - compileW - st.ItemSpacing.x;
-    // Stay on this line first, then read the cursor: reading it before SameLine
-    // gives the start of the next line and lets the buttons overlap New Scene.
-    ImGui::SameLine(0.0f, 20.0f);
+    const float buildW   = ImGui::CalcTextSize(buildLabel).x + st.FramePadding.x * 2.0f;
+    const float rightX   = ImGui::GetWindowContentRegionMax().x - buildW - compileW - st.ItemSpacing.x;
+    ImGui::SameLine(0.0f, 16.0f);
     ImGui::SetCursorPosX(std::max(rightX, ImGui::GetCursorPosX()));
 
     ImGui::BeginDisabled(m_building);
-    if (ImGui::Button(compileLabel, ImVec2(compileW, kBtnH)))   // CHANGED
+    if (ImGui::Button(compileLabel, ImVec2(compileW, kBtnH)))
         BuildScriptsNow();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Recompile GameScripts DLL (Ctrl+B)");
     ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, Theme::Success());
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::SuccessHover());
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::SuccessActive());
-    ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
-    if (ImGui::Button(buildLabel, ImVec2(buildW, kBtnH)))       // CHANGED
-        buildAndRunGame();
-    ImGui::PopStyleColor(4);
+    if (ImGui::Button(buildLabel, ImVec2(buildW, kBtnH)))
+        BuildStandaloneGame(false);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Build standalone Game.exe (right-click for Build & Run)");
+    if (ImGui::BeginPopupContextItem("##BuildMenu"))
+    {
+        if (ImGui::MenuItem(ICON_FA_HAMMER "  Build Standalone Game.exe"))
+            BuildStandaloneGame(false);
+        if (ImGui::MenuItem(ICON_FA_ROCKET "  Build & Run Standalone Game.exe"))
+            BuildStandaloneGame(true);
+        ImGui::EndPopup();
+    }
     ImGui::EndDisabled();
 
     ImGui::PopStyleVar();
 
-    if (!ImGui::GetIO().WantTextInput)
+    if (!isPlaying && !ImGui::GetIO().WantTextInput)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_W)) m_gizmoOp = ImGuizmo::TRANSLATE;
         if (ImGui::IsKeyPressed(ImGuiKey_E)) m_gizmoOp = ImGuizmo::ROTATE;
@@ -906,13 +1526,55 @@ void ScenePanel::drawSceneViewport()
 
     const ImVec2 imgMin = ImGui::GetItemRectMin();
     const ImVec2 imgSize = ImGui::GetItemRectSize();
+    const ImVec2 imgMax(imgMin.x + imgSize.x, imgMin.y + imgSize.y);
+    const bool viewportHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_None);
+
+    m_viewportFocused = ImGui::IsWindowFocused() || viewportHovered;
+
+    const bool isPlaying = m_ctxRef && m_ctxRef->IsPlaying();
+    if (isPlaying)
+    {
+        resetViewportSelectionState();
+        if (viewportHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            ImGui::ClearActiveID();
+            ImGui::SetWindowFocus();
+        }
+
+        const bool isPaused = (m_ctxRef->playMode == PlayMode::Paused);
+        const ImVec4 tint = isPaused ? Theme::WarnColor() : Theme::Success();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRect(imgMin, imgMax, Theme::U32(tint, 0.85f), 0.0f, 0, 2.5f);
+
+        const char* badge = isPaused ? ICON_FA_PAUSE "  PAUSED" : ICON_FA_PLAY "  PLAYING";
+        const ImVec2 ts = ImGui::CalcTextSize(badge);
+        const ImVec2 pad(10.0f, 4.0f);
+        const ImVec2 bMax(imgMax.x - 10.0f, imgMin.y + 10.0f + ts.y + pad.y * 2.0f);
+        const ImVec2 bMin(bMax.x - ts.x - pad.x * 2.0f, imgMin.y + 10.0f);
+        dl->AddRectFilled(bMin, bMax, Theme::U32(tint, 0.88f), 4.0f);
+        dl->AddText(ImVec2(bMin.x + pad.x, bMin.y + pad.y), Theme::U32(Theme::OnAccent()), badge);
+        return;
+    }
+
+    if (m_ctxRef)
+        m_ctxRef->PruneSelection(m_ctxRef->activeSceneRef);
+
+    if (m_showGrid && m_vpWidth > 0 && m_vpHeight > 0)
+        drawGrid();
 
     if (m_showPhysicsDebug)
         DrawRigidBodyDebug(imgMin, imgSize);
 
-    DrawGizmo();
+    if (m_showCameraBounds)
+        DrawViewOutlines(imgMin, imgSize);
 
-    if (ImGui::IsItemHovered())
+    DrawSceneIconsAndOutlines(imgMin, imgSize);
+
+    const bool gizmoConsumed = DrawGizmo(imgMin, imgSize);
+
+    handleViewportSelection(imgMin, imgSize, viewportHovered, gizmoConsumed);
+
+    if (viewportHovered)
     {
         ImVec2 delta = ImGui::GetIO().MouseDelta;
         if (ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
@@ -929,12 +1591,368 @@ void ScenePanel::drawSceneViewport()
             m_editorCamera.SetZoom(newZoom);
         }
     }
+}
 
-    if (m_showGrid && m_vpWidth > 0 && m_vpHeight > 0)
-        drawGrid();
+void ScenePanel::resetViewportSelectionState()
+{
+    m_mouseDownInViewport = false;
+    m_boxSelecting = false;
+    m_boxAdditive = false;
+    m_lastPickScreenPos = ImVec2(-1e9f, -1e9f);
+    m_lastPickCandidates.clear();
+    m_lastPickIndex = 0;
+}
 
-    if (m_showCameraBounds)
-        DrawViewOutlines(imgMin, imgSize);
+void ScenePanel::DrawSceneIconsAndOutlines(ImVec2 imgMin, ImVec2 imgSize)
+{
+    if (!m_ctxRef || !m_ctxRef->activeSceneRef || !m_ecsRef)
+        return;
+
+    const float zoom = m_editorCamera.GetZoom();
+    if (zoom <= 0.0f || !std::isfinite(zoom))
+        return;
+
+    const Vector2 camOffset = m_editorCamera.GetOffset();
+    const ImVec2 imgMax(imgMin.x + imgSize.x, imgMin.y + imgSize.y);
+
+    auto toScreen = [&](const Vector2& w)
+    {
+        return ImVec2(
+            imgMin.x + (w.x - camOffset.x) * zoom,
+            imgMin.y + (w.y - camOffset.y) * zoom);
+    };
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(imgMin, imgMax, true);
+
+    const ImVec2 mousePos = ImGui::GetMousePos();
+    const bool popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    const bool vpHovered = !popupOpen &&
+        mousePos.x >= imgMin.x && mousePos.x <= imgMax.x &&
+        mousePos.y >= imgMin.y && mousePos.y <= imgMax.y &&
+        ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
+    const auto& sceneEntities = m_ctxRef->activeSceneRef->GetEntities();
+
+    // 1. Draw small clickable editor icons for entities with no visible size (cameras, empties, script-only)
+    for (size_t i = 0; i < sceneEntities.size(); ++i)
+    {
+        const EntityID id = sceneEntities[i].id;
+        EntityOBB obb;
+        if (!ComputeEntityBounds(m_ecsRef, id, i, zoom, obb) || !obb.isIconOnly)
+            continue;
+
+        const ImVec2 sc = toScreen(obb.center);
+        if (sc.x < imgMin.x - 24.0f || sc.x > imgMax.x + 24.0f ||
+            sc.y < imgMin.y - 24.0f || sc.y > imgMax.y + 24.0f)
+            continue;
+
+        const ImVec2 bMin(sc.x - kIconHalfPx, sc.y - kIconHalfPx);
+        const ImVec2 bMax(sc.x + kIconHalfPx, sc.y + kIconHalfPx);
+        const bool selected = m_ctxRef->IsSelected(id);
+        const bool hovered = vpHovered &&
+            mousePos.x >= bMin.x && mousePos.x <= bMax.x &&
+            mousePos.y >= bMin.y && mousePos.y <= bMax.y;
+
+        const char* glyph = ICON_FA_CUBE;
+        ImU32 glyphCol = IM_COL32(205, 210, 220, 235);
+        if (m_ecsRef->HasComponent<Camera2D>(id))
+        {
+            glyph = ICON_FA_VIDEO;
+            glyphCol = IM_COL32(242, 201, 109, 245);
+        }
+        else if (m_ecsRef->HasComponent<BehaviorScript>(id))
+        {
+            glyph = ICON_FA_FILE_CODE;
+            glyphCol = IM_COL32(142, 198, 255, 245);
+        }
+
+        const ImU32 bgCol = selected
+            ? IM_COL32(36, 62, 104, 215)
+            : (hovered ? IM_COL32(46, 52, 62, 215) : IM_COL32(22, 24, 28, 185));
+        const ImU32 borderCol = hovered
+            ? IM_COL32(210, 228, 255, 220)
+            : IM_COL32(120, 128, 142, 165);
+
+        dl->AddRectFilled(bMin, bMax, bgCol, 5.0f);
+        if (!selected)
+            dl->AddRect(bMin, bMax, borderCol, 5.0f, 0, 1.0f);
+
+        const ImVec2 gs = ImGui::CalcTextSize(glyph);
+        dl->AddText(ImVec2(std::floor(sc.x - gs.x * 0.5f), std::floor(sc.y - gs.y * 0.5f)), glyphCol, glyph);
+    }
+
+    // 2. Draw constant-pixel-thickness selection outlines (secondary first, primary on top)
+    const EntityID primary = m_ctxRef->PrimarySelected();
+
+    auto drawOutlineFor = [&](EntityID id, bool isPrimary)
+    {
+        EntityOBB obb;
+        if (!ComputeEntityBounds(m_ecsRef, id, 0, zoom, obb))
+            return;
+
+        const float thickness = isPrimary ? 2.4f : 1.5f;
+        const float shadowThickness = thickness + 1.8f;
+        const ImU32 shadowCol = IM_COL32(0, 0, 0, isPrimary ? 155 : 115);
+        const ImU32 lineCol = isPrimary
+            ? IM_COL32(140, 222, 255, 255)   // Brighter highlight for most recently selected
+            : IM_COL32(66, 133, 244, 220);   // Crisp accent blue for other selected entities
+        const ImU32 fillCol = isPrimary
+            ? IM_COL32(140, 222, 255, 20)
+            : IM_COL32(66, 133, 244, 14);
+
+        if (obb.isIconOnly)
+        {
+            const ImVec2 sc = toScreen(obb.center);
+            const ImVec2 rMin(sc.x - kIconHalfPx - 1.0f, sc.y - kIconHalfPx - 1.0f);
+            const ImVec2 rMax(sc.x + kIconHalfPx + 1.0f, sc.y + kIconHalfPx + 1.0f);
+            dl->AddRect(rMin, rMax, shadowCol, 5.0f, 0, shadowThickness);
+            dl->AddRect(rMin, rMax, lineCol, 5.0f, 0, thickness);
+            return;
+        }
+
+        if (obb.isCircle)
+        {
+            const ImVec2 sc = toScreen(obb.center);
+            const float sr = obb.circleRadius * zoom;
+            dl->AddCircleFilled(sc, sr, fillCol, 0);
+            dl->AddCircle(sc, sr, shadowCol, 0, shadowThickness);
+            dl->AddCircle(sc, sr, lineCol, 0, thickness);
+            return;
+        }
+
+        const ImVec2 s0 = toScreen(obb.corners[0]);
+        const ImVec2 s1 = toScreen(obb.corners[1]);
+        const ImVec2 s2 = toScreen(obb.corners[2]);
+        const ImVec2 s3 = toScreen(obb.corners[3]);
+
+        dl->AddQuadFilled(s0, s1, s2, s3, fillCol);
+        dl->AddQuad(s0, s1, s2, s3, shadowCol, shadowThickness);
+        dl->AddQuad(s0, s1, s2, s3, lineCol, thickness);
+
+        if (isPrimary)
+        {
+            constexpr float kCornerHalf = 2.5f;
+            const ImVec2 pts[4] = { s0, s1, s2, s3 };
+            for (const ImVec2& p : pts)
+            {
+                dl->AddRectFilled(
+                    ImVec2(p.x - kCornerHalf - 0.5f, p.y - kCornerHalf - 0.5f),
+                    ImVec2(p.x + kCornerHalf + 0.5f, p.y + kCornerHalf + 0.5f),
+                    shadowCol);
+                dl->AddRectFilled(
+                    ImVec2(p.x - kCornerHalf, p.y - kCornerHalf),
+                    ImVec2(p.x + kCornerHalf, p.y + kCornerHalf),
+                    lineCol);
+            }
+        }
+    };
+
+    for (EntityID id : m_ctxRef->selection)
+    {
+        if (id != primary)
+            drawOutlineFor(id, false);
+    }
+    if (primary != INVALID_ENTITY && m_ctxRef->IsSelected(primary))
+        drawOutlineFor(primary, true);
+
+    dl->PopClipRect();
+}
+
+void ScenePanel::handleViewportSelection(ImVec2 imgMin, ImVec2 imgSize, bool viewportHovered, bool gizmoConsumed)
+{
+    if (!m_ctxRef || !m_ctxRef->activeSceneRef || !m_ecsRef)
+    {
+        resetViewportSelectionState();
+        return;
+    }
+
+    const float zoom = m_editorCamera.GetZoom();
+    if (zoom <= 0.0f || !std::isfinite(zoom))
+        return;
+
+    const Vector2 camOffset = m_editorCamera.GetOffset();
+    const ImVec2 imgMax(imgMin.x + imgSize.x, imgMin.y + imgSize.y);
+    const ImVec2 mousePos = ImGui::GetMousePos();
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+
+    auto screenToWorld = [&](const ImVec2& sp)
+    {
+        return Vector2(
+            camOffset.x + (sp.x - imgMin.x) / zoom,
+            camOffset.y + (sp.y - imgMin.y) / zoom);
+    };
+
+    auto collectHitsAt = [&](const ImVec2& sp) -> std::vector<EntityID>
+    {
+        const Vector2 wp = screenToWorld(sp);
+        std::vector<EntityOBB> hits;
+        const auto& sceneEntities = m_ctxRef->activeSceneRef->GetEntities();
+        for (size_t i = 0; i < sceneEntities.size(); ++i)
+        {
+            EntityOBB obb;
+            if (!ComputeEntityBounds(m_ecsRef, sceneEntities[i].id, i, zoom, obb))
+                continue;
+            if (PointHitsOBB(obb, wp, sp, imgMin, camOffset, zoom))
+                hits.push_back(obb);
+        }
+        std::sort(hits.begin(), hits.end(), HitTopMostFirst);
+
+        std::vector<EntityID> ids;
+        ids.reserve(hits.size());
+        for (const auto& h : hits)
+            ids.push_back(h.entity);
+        return ids;
+    };
+
+    // Gizmo handles and open popups always take priority over viewport selection
+    if (gizmoConsumed || popupOpen)
+    {
+        m_mouseDownInViewport = false;
+        m_boxSelecting = false;
+        return;
+    }
+
+    // Left mouse button pressed inside the Scene viewport
+    if (viewportHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    {
+        ImGui::SetWindowFocus();
+
+        const std::vector<EntityID> hits = collectHitsAt(mousePos);
+        if (!hits.empty())
+        {
+            // Clicked on an entity (do not start a box drag)
+            m_mouseDownInViewport = false;
+            m_boxSelecting = false;
+
+            if (io.KeyCtrl)
+            {
+                m_ctxRef->ToggleSelection(hits[0], true);
+                m_lastPickScreenPos = ImVec2(-1e9f, -1e9f);
+                m_lastPickCandidates.clear();
+                m_lastPickIndex = 0;
+            }
+            else
+            {
+                const float dx = mousePos.x - m_lastPickScreenPos.x;
+                const float dy = mousePos.y - m_lastPickScreenPos.y;
+                const bool sameSpot = (dx * dx + dy * dy) <= (kOverlapCycleTolerancePx * kOverlapCycleTolerancePx);
+                const bool canCycle = sameSpot &&
+                    hits.size() > 1 &&
+                    hits == m_lastPickCandidates &&
+                    m_lastPickIndex < hits.size() &&
+                    m_ctxRef->selection.size() == 1 &&
+                    m_ctxRef->PrimarySelected() == hits[m_lastPickIndex];
+
+                if (canCycle)
+                {
+                    m_lastPickIndex = (m_lastPickIndex + 1) % hits.size();
+                    m_ctxRef->SelectOnly(hits[m_lastPickIndex], true);
+                }
+                else
+                {
+                    m_lastPickScreenPos = mousePos;
+                    m_lastPickCandidates = hits;
+                    m_lastPickIndex = 0;
+                    m_ctxRef->SelectOnly(hits[0], true);
+                }
+            }
+        }
+        else
+        {
+            // Started on empty space: wait for drag threshold or release-to-clear
+            m_mouseDownInViewport = true;
+            m_boxSelecting = false;
+            m_boxAdditive = io.KeyCtrl;
+            m_dragStartScreen = mousePos;
+        }
+    }
+
+    // Track ongoing empty-space press / box drag
+    if (m_mouseDownInViewport)
+    {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            const float dx = mousePos.x - m_dragStartScreen.x;
+            const float dy = mousePos.y - m_dragStartScreen.y;
+            if (!m_boxSelecting && (dx * dx + dy * dy) >= (kBoxDragThresholdPx * kBoxDragThresholdPx))
+                m_boxSelecting = true;
+
+            if (m_boxSelecting)
+            {
+                const ImVec2 curClamped(
+                    std::clamp(mousePos.x, imgMin.x, imgMax.x),
+                    std::clamp(mousePos.y, imgMin.y, imgMax.y));
+                const ImVec2 sMin(std::min(m_dragStartScreen.x, curClamped.x),
+                                  std::min(m_dragStartScreen.y, curClamped.y));
+                const ImVec2 sMax(std::max(m_dragStartScreen.x, curClamped.x),
+                                  std::max(m_dragStartScreen.y, curClamped.y));
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->PushClipRect(imgMin, imgMax, true);
+                dl->AddRectFilled(sMin, sMax, Theme::U32(Theme::Accent(), 0.18f), 1.0f);
+                dl->AddRect(sMin, sMax, Theme::U32(Theme::Accent(), 0.92f), 1.0f, 0, 1.5f);
+                dl->PopClipRect();
+            }
+        }
+        else
+        {
+            // Mouse released
+            if (m_boxSelecting)
+            {
+                const ImVec2 curClamped(
+                    std::clamp(mousePos.x, imgMin.x, imgMax.x),
+                    std::clamp(mousePos.y, imgMin.y, imgMax.y));
+                const ImVec2 sMin(std::min(m_dragStartScreen.x, curClamped.x),
+                                  std::min(m_dragStartScreen.y, curClamped.y));
+                const ImVec2 sMax(std::max(m_dragStartScreen.x, curClamped.x),
+                                  std::max(m_dragStartScreen.y, curClamped.y));
+
+                const Vector2 wMin = screenToWorld(sMin);
+                const Vector2 wMax = screenToWorld(sMax);
+
+                std::vector<EntityID> touched;
+                const auto& sceneEntities = m_ctxRef->activeSceneRef->GetEntities();
+                for (size_t i = 0; i < sceneEntities.size(); ++i)
+                {
+                    EntityOBB obb;
+                    if (!ComputeEntityBounds(m_ecsRef, sceneEntities[i].id, i, zoom, obb))
+                        continue;
+                    if (WorldRectTouchesOBB(obb, wMin.x, wMin.y, wMax.x, wMax.y, sMin, sMax, imgMin, camOffset, zoom))
+                        touched.push_back(obb.entity);
+                }
+
+                if (m_boxAdditive || io.KeyCtrl)
+                {
+                    if (!touched.empty())
+                        m_ctxRef->AddToSelection(touched, true);
+                }
+                else
+                {
+                    if (!touched.empty())
+                        m_ctxRef->SetSelection(touched, touched.back(), true);
+                    else
+                        m_ctxRef->ClearSelection();
+                }
+
+                m_lastPickScreenPos = ImVec2(-1e9f, -1e9f);
+                m_lastPickCandidates.clear();
+                m_lastPickIndex = 0;
+            }
+            else if (!m_boxAdditive && !io.KeyCtrl)
+            {
+                // Plain click on empty space clears selection
+                m_ctxRef->ClearSelection();
+                m_lastPickScreenPos = ImVec2(-1e9f, -1e9f);
+                m_lastPickCandidates.clear();
+                m_lastPickIndex = 0;
+            }
+
+            m_mouseDownInViewport = false;
+            m_boxSelecting = false;
+        }
+    }
 }
 
 void ScenePanel::panEditorCamera(float dx, float dy)
@@ -949,7 +1967,10 @@ void ScenePanel::onTabChanged(int index)
     if (index < 0 || index >= (int)m_sceneTabs.size()) return;
 
     m_ctxRef->history.Clear();
-    m_ctxRef->selectedEntity = -1;
+    m_ctxRef->ClearSelection();
+    resetViewportSelectionState();
+    s_gizmoDragging = false;
+    s_gizmoSnapshots.clear();
 
     // Stash the tab whose entities are still in the ECS, if it has unsaved changes
     if (m_ecsOwner)
@@ -1050,10 +2071,50 @@ ScenePanel::ScenePanel(Context* ctx)
     m_editorCamera.isMain = true;
     m_ecsRef = Services::Fetch<ECS>();
     m_sceneManagerRef = Services::Fetch<SceneManager>();
+
+    if (m_sceneManagerRef)
+    {
+        m_sceneManagerRef->SetOnSceneChanged(
+            [this](const std::string&, const std::vector<LoadedEntity>& loaded)
+            {
+                if (!m_ctxRef || !m_ctxRef->IsPlaying() || !m_ctxRef->activeSceneRef)
+                    return;
+
+                // Preserve selection by entity name across runtime scene transitions
+                std::string prevSelectedName;
+                if (m_ctxRef->HasSelection())
+                {
+                    if (const SceneEntity* prev = m_ctxRef->activeSceneRef->FindEntity(m_ctxRef->PrimarySelected()))
+                        prevSelectedName = prev->name;
+                }
+
+                // Sync the Editor's Scene entity list to the newly loaded runtime ECS entities
+                auto& entities = m_ctxRef->activeSceneRef->GetEntities();
+                entities.clear();
+                entities.reserve(loaded.size());
+                EntityID matchedId = INVALID_ENTITY;
+                for (const auto& e : loaded)
+                {
+                    entities.push_back({ e.id, e.name, e.parentId });
+                    if (matchedId == INVALID_ENTITY && !prevSelectedName.empty() && e.name == prevSelectedName)
+                        matchedId = e.id;
+                }
+
+                if (onBeforeEnterPlay)
+                    onBeforeEnterPlay();
+
+                if (matchedId != INVALID_ENTITY)
+                    m_ctxRef->SelectOnly(matchedId, true);
+                else
+                    m_ctxRef->ClearSelection();
+            });
+    }
 }
 
 ScenePanel::~ScenePanel()
 {
+    if (m_sceneManagerRef)
+        m_sceneManagerRef->SetOnSceneChanged(nullptr);
     if (m_buildThread.joinable())
         m_buildThread.join();
     destroyFBO();
@@ -1274,7 +2335,10 @@ void ScenePanel::CloseAllScenes()
     m_tabToSelect = -1;
     m_ctxRef->activeSceneRef = nullptr;
     m_ctxRef->activeScenePath.clear();
-    m_ctxRef->selectedEntity = -1;
+    m_ctxRef->ClearSelection();
+    resetViewportSelectionState();
+    s_gizmoDragging = false;
+    s_gizmoSnapshots.clear();
     m_ecsRef->DeleteAllEntities();
 }
 
@@ -1347,152 +2411,320 @@ std::vector<std::string> ScenePanel::GetOpenScenePaths() const
     return paths;
 }
 
-void ScenePanel::DrawGizmo()
+bool ScenePanel::DrawGizmo(ImVec2 imgMin, ImVec2 imgSize)
 {
-    if (m_ctxRef->selectedEntity == -1) return;
-    if (!m_ctxRef->activeSceneRef) return;
+    if (!m_ctxRef || !m_ctxRef->activeSceneRef || !m_ctxRef->HasSelection())
+    {
+        s_gizmoDragging = false;
+        s_gizmoSnapshots.clear();
+        return false;
+    }
 
     ECS* ecs = Services::Fetch<ECS>();
-    EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
+    if (!ecs) return false;
 
-    WorldTransform2D* world = ecs->GetComponent<WorldTransform2D>(entity);
-    Transform2D* local = ecs->GetComponent<Transform2D>(entity);
-    if (!world || !local) return;
+    const float zoom = m_editorCamera.GetZoom();
+    if (zoom <= 0.0f || !std::isfinite(zoom))
+        return false;
 
-    // Set ImGuizmo rect to match viewport
-    ImVec2 viewportMin = ImGui::GetItemRectMin();
-    ImVec2 viewportSize = ImGui::GetItemRectSize();
+    // Gather all selected entities with transforms, excluding descendants of selected transform parents
+    std::unordered_set<EntityID> selectedTransformSet;
+    for (EntityID id : m_ctxRef->selection)
+    {
+        if (ecs->EntityExists(id) &&
+            ecs->HasComponent<Transform2D>(id) &&
+            ecs->HasComponent<WorldTransform2D>(id))
+        {
+            selectedTransformSet.insert(id);
+        }
+    }
+
+    std::vector<EntityID> roots;
+    roots.reserve(selectedTransformSet.size());
+    for (EntityID id : m_ctxRef->selection)
+    {
+        if (!selectedTransformSet.count(id))
+            continue;
+        if (!HasSelectedTransformAncestor(ecs, id, selectedTransformSet))
+            roots.push_back(id);
+    }
+
+    if (roots.empty())
+    {
+        s_gizmoDragging = false;
+        s_gizmoSnapshots.clear();
+        return false;
+    }
+
+    const bool isMulti = (m_ctxRef->selection.size() > 1);
+
+    // Compute combined bounds center for multi-selection
+    Vector2 groupCenter = Vector2::ZERO;
+    if (isMulti)
+    {
+        float minX =  std::numeric_limits<float>::infinity();
+        float minY =  std::numeric_limits<float>::infinity();
+        float maxX = -std::numeric_limits<float>::infinity();
+        float maxY = -std::numeric_limits<float>::infinity();
+        bool anyBounds = false;
+
+        for (EntityID id : m_ctxRef->selection)
+        {
+            EntityOBB obb;
+            if (!ComputeEntityBounds(ecs, id, 0, zoom, obb))
+                continue;
+            anyBounds = true;
+            if (obb.isIconOnly)
+            {
+                minX = std::min(minX, obb.center.x);
+                maxX = std::max(maxX, obb.center.x);
+                minY = std::min(minY, obb.center.y);
+                maxY = std::max(maxY, obb.center.y);
+            }
+            else if (obb.isCircle)
+            {
+                minX = std::min(minX, obb.center.x - obb.circleRadius);
+                maxX = std::max(maxX, obb.center.x + obb.circleRadius);
+                minY = std::min(minY, obb.center.y - obb.circleRadius);
+                maxY = std::max(maxY, obb.center.y + obb.circleRadius);
+            }
+            else
+            {
+                for (int c = 0; c < 4; ++c)
+                {
+                    minX = std::min(minX, obb.corners[c].x);
+                    maxX = std::max(maxX, obb.corners[c].x);
+                    minY = std::min(minY, obb.corners[c].y);
+                    maxY = std::max(maxY, obb.corners[c].y);
+                }
+            }
+        }
+
+        if (anyBounds)
+            groupCenter = Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
+        else if (const WorldTransform2D* wt = ecs->GetComponent<WorldTransform2D>(roots[0]))
+            groupCenter = wt->position;
+    }
 
     ImGuizmo::SetOrthographic(true);
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
-    ImGuizmo::SetRect(
-        viewportMin.x, viewportMin.y,
-        viewportSize.x, viewportSize.y
-    );
+    ImGuizmo::SetRect(imgMin.x, imgMin.y, imgSize.x, imgSize.y);
 
-    float zoom = m_editorCamera.GetZoom();
-    Vector2 camOffset = m_editorCamera.GetOffset();
+    const Vector2 camOffset = m_editorCamera.GetOffset();
+    const float left = camOffset.x;
+    const float right = camOffset.x + imgSize.x / zoom;
+    const float top = camOffset.y;
+    const float bottom = camOffset.y + imgSize.y / zoom;
 
-    float left = camOffset.x;
-    float right = camOffset.x + viewportSize.x / zoom;
-    float top = camOffset.y;
-    float bottom = camOffset.y + viewportSize.y / zoom;
-
-    // Orthographic projection matrix
     float proj[16] = {
-        2.0f / (right - left),  0,                  0,  0,
-        0,                  2.0f / (top - bottom),   0,  0,
-        0,                  0,                  -1,  0,
+        2.0f / (right - left),  0,                      0,  0,
+        0,                      2.0f / (top - bottom),  0,  0,
+        0,                      0,                     -1,  0,
         -(right + left) / (right - left), -(top + bottom) / (top - bottom), 0, 1
     };
 
-    // View matrix
     float view[16] = {
-        1,0,0,0,
-        0,1,0,0,
-        0,0,1,0,
-        0,0,0,1
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
     };
 
-    // Build entity transform matrix from WorldTransform2D
-    float translation[3] = { world->position.x, world->position.y, 0.0f };
-    float rotation[3] = { 0.0f, 0.0f, world->rotation };
-    float scale[3] = { world->scale.x, world->scale.y, 1.0f };
-
     float matrix[16];
-    ImGuizmo::RecomposeMatrixFromComponents(translation, rotation, scale, matrix);
-
-    // Draw gizmo
-    ImGuizmo::Manipulate(view, proj, m_gizmoOp, m_gizmoMode, matrix);
-
-    if (ImGuizmo::IsUsing() && !s_gizmoDragging)
+    if (isMulti)
     {
-        // Drag started: save values before they change
+        if (!s_gizmoDragging || !s_gizmoIsMulti)
+        {
+            float t[3] = { groupCenter.x, groupCenter.y, 0.0f };
+            float r[3] = { 0.0f, 0.0f, 0.0f };
+            float s[3] = { 1.0f, 1.0f, 1.0f };
+            ImGuizmo::RecomposeMatrixFromComponents(t, r, s, s_gizmoGroupMatrix);
+        }
+        std::memcpy(matrix, s_gizmoGroupMatrix, sizeof(matrix));
+    }
+    else
+    {
+        const WorldTransform2D* world = ecs->GetComponent<WorldTransform2D>(roots[0]);
+        float t[3] = { world->position.x, world->position.y, 0.0f };
+        float r[3] = { 0.0f, 0.0f, world->rotation };
+        float s[3] = { world->scale.x, world->scale.y, 1.0f };
+        ImGuizmo::RecomposeMatrixFromComponents(t, r, s, matrix);
+    }
+
+    ImGuizmo::MODE effectiveMode = isMulti ? ImGuizmo::WORLD : m_gizmoMode;
+    ImGuizmo::Manipulate(view, proj, m_gizmoOp, effectiveMode, matrix);
+
+    const bool isUsing = ImGuizmo::IsUsing();
+    const bool isOver = ImGuizmo::IsOver();
+
+    if (isUsing && !s_gizmoDragging)
+    {
         s_gizmoDragging = true;
-        s_gizmoEntity = entity;
+        s_gizmoIsMulti = isMulti;
         s_gizmoScene = m_ctxRef->activeSceneRef;
-        s_gizmoBefore = { *local, *world };
+        s_gizmoDragPivot = isMulti ? groupCenter : ecs->GetComponent<WorldTransform2D>(roots[0])->position;
+        s_gizmoSnapshots.clear();
+        s_gizmoSnapshots.reserve(roots.size());
+
+        for (EntityID id : roots)
+        {
+            const Transform2D* lt = ecs->GetComponent<Transform2D>(id);
+            const WorldTransform2D* wt = ecs->GetComponent<WorldTransform2D>(id);
+            if (!lt || !wt) continue;
+
+            EntityOBB obb;
+            Vector2 center = wt->position;
+            if (ComputeEntityBounds(ecs, id, 0, zoom, obb) && !obb.isIconOnly)
+                center = obb.center;
+
+            GizmoRootSnapshot snap;
+            snap.id = id;
+            snap.beforeLocal = *lt;
+            snap.beforeWorld = *wt;
+            snap.beforeCenter = center;
+            snap.beforeHalfSize = Vector2(center.x - wt->position.x, center.y - wt->position.y);
+            s_gizmoSnapshots.push_back(snap);
+        }
     }
-    else if (!ImGuizmo::IsUsing() && s_gizmoDragging)
+    else if (!isUsing && s_gizmoDragging)
     {
-        // Drag ended: record one command
         s_gizmoDragging = false;
-        if (s_gizmoEntity == entity && s_gizmoScene == m_ctxRef->activeSceneRef)
+        if (s_gizmoScene == m_ctxRef->activeSceneRef && !s_gizmoSnapshots.empty())
         {
-            GizmoState before = s_gizmoBefore;
-            GizmoState after{ *local, *world };
-            m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(
-                [ecs, entity, after] { applyGizmoState(ecs, entity, after); },
-                [ecs, entity, before] { applyGizmoState(ecs, entity, before); }));
+            std::vector<GizmoUndoEntry> entries;
+            entries.reserve(s_gizmoSnapshots.size());
+            bool anyMoved = false;
+
+            for (const auto& snap : s_gizmoSnapshots)
+            {
+                if (!ecs->EntityExists(snap.id)) continue;
+                const Transform2D* lt = ecs->GetComponent<Transform2D>(snap.id);
+                const WorldTransform2D* wt = ecs->GetComponent<WorldTransform2D>(snap.id);
+                if (!lt || !wt) continue;
+
+                if (lt->position != snap.beforeLocal.position ||
+                    lt->rotation != snap.beforeLocal.rotation ||
+                    lt->scale != snap.beforeLocal.scale)
+                {
+                    anyMoved = true;
+                }
+
+                entries.push_back({ snap.id, { snap.beforeLocal, snap.beforeWorld }, { *lt, *wt } });
+            }
+
+            if (anyMoved && !entries.empty())
+            {
+                m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(
+                    [ecs, entries] { applyGizmoBatch(ecs, entries, true); },
+                    [ecs, entries] { applyGizmoBatch(ecs, entries, false); }));
+            }
         }
+        s_gizmoSnapshots.clear();
     }
 
-    // If gizmo was used, convert world delta/values back to local Transform2D
-    if (ImGuizmo::IsUsing())
+    if (isUsing && !s_gizmoSnapshots.empty())
     {
-        float newT[3], newR[3], newS[3];
-        ImGuizmo::DecomposeMatrixToComponents(matrix, newT, newR, newS);
-
-        const WorldTransform2D* parentWorld = nullptr;
-        if (!ecs->HasComponent<RigidBody2D>(entity))
+        if (isMulti)
         {
-            if (const Parent* parent = ecs->GetComponent<Parent>(entity))
+            std::memcpy(s_gizmoGroupMatrix, matrix, sizeof(s_gizmoGroupMatrix));
+
+            const Vector2 P = s_gizmoDragPivot;
+
+            if (m_gizmoOp == ImGuizmo::TRANSLATE)
             {
-                if (ecs->EntityExists(parent->id) && ecs->HasComponent<Transform2D>(parent->id))
-                    parentWorld = ecs->GetComponent<WorldTransform2D>(parent->id);
+                const float dx = matrix[12] - P.x;
+                const float dy = matrix[13] - P.y;
+                for (const auto& snap : s_gizmoSnapshots)
+                {
+                    if (!ecs->EntityExists(snap.id)) continue;
+                    WorldTransform2D nw = snap.beforeWorld;
+                    nw.position.x = snap.beforeWorld.position.x + dx;
+                    nw.position.y = snap.beforeWorld.position.y + dy;
+                    WriteWorldToLocal(ecs, snap.id, nw);
+                }
+            }
+            else if (m_gizmoOp == ImGuizmo::ROTATE)
+            {
+                const float deltaRad = std::atan2(matrix[1], matrix[0]);
+                const float deltaDeg = deltaRad * kRadToDeg;
+                const float c = std::cos(deltaRad);
+                const float s = std::sin(deltaRad);
+
+                for (const auto& snap : s_gizmoSnapshots)
+                {
+                    if (!ecs->EntityExists(snap.id)) continue;
+                    const float rx = snap.beforeCenter.x - P.x;
+                    const float ry = snap.beforeCenter.y - P.y;
+                    const Vector2 newCenter(P.x + rx * c - ry * s, P.y + rx * s + ry * c);
+
+                    WorldTransform2D nw = snap.beforeWorld;
+                    nw.position.x = newCenter.x - snap.beforeHalfSize.x;
+                    nw.position.y = newCenter.y - snap.beforeHalfSize.y;
+                    nw.rotation = snap.beforeWorld.rotation + deltaDeg;
+                    WriteWorldToLocal(ecs, snap.id, nw);
+                }
+            }
+            else if (m_gizmoOp == ImGuizmo::SCALE)
+            {
+                float newT[3], newR[3], newS[3];
+                ImGuizmo::DecomposeMatrixToComponents(matrix, newT, newR, newS);
+                float sx = newS[0];
+                float sy = newS[1];
+                if (std::abs(sx) < 1e-4f) sx = (sx < 0.0f ? -1e-4f : 1e-4f);
+                if (std::abs(sy) < 1e-4f) sy = (sy < 0.0f ? -1e-4f : 1e-4f);
+
+                for (const auto& snap : s_gizmoSnapshots)
+                {
+                    if (!ecs->EntityExists(snap.id)) continue;
+                    const Vector2 newCenter(
+                        P.x + (snap.beforeCenter.x - P.x) * sx,
+                        P.y + (snap.beforeCenter.y - P.y) * sy);
+                    const Vector2 newHalf(snap.beforeHalfSize.x * sx, snap.beforeHalfSize.y * sy);
+
+                    WorldTransform2D nw = snap.beforeWorld;
+                    nw.position.x = newCenter.x - newHalf.x;
+                    nw.position.y = newCenter.y - newHalf.y;
+                    nw.scale.x = snap.beforeWorld.scale.x * sx;
+                    nw.scale.y = snap.beforeWorld.scale.y * sy;
+                    WriteWorldToLocal(ecs, snap.id, nw);
+                }
+            }
+        }
+        else
+        {
+            const EntityID id = s_gizmoSnapshots[0].id;
+            float newT[3], newR[3], newS[3];
+            ImGuizmo::DecomposeMatrixToComponents(matrix, newT, newR, newS);
+
+            if (WorldTransform2D* world = ecs->GetComponent<WorldTransform2D>(id))
+            {
+                WorldTransform2D nw = *world;
+                if (m_gizmoOp == ImGuizmo::TRANSLATE)
+                {
+                    nw.position.x = newT[0];
+                    nw.position.y = newT[1];
+                }
+                else if (m_gizmoOp == ImGuizmo::ROTATE)
+                {
+                    nw.rotation = newR[2];
+                }
+                else if (m_gizmoOp == ImGuizmo::SCALE)
+                {
+                    nw.scale.x = newS[0];
+                    nw.scale.y = newS[1];
+                }
+                WriteWorldToLocal(ecs, id, nw);
             }
         }
 
-        if (m_gizmoOp == ImGuizmo::TRANSLATE)
-        {
-            world->position.x = newT[0];
-            world->position.y = newT[1];
-
-            if (parentWorld)
-            {
-                const float dx = newT[0] - parentWorld->position.x;
-                const float dy = newT[1] - parentWorld->position.y;
-                const float radians = parentWorld->rotation * (3.14159265358979323846f / 180.0f);
-                const float cosR = std::cos(radians);
-                const float sinR = std::sin(radians);
-                const float unrotX = dx * cosR + dy * sinR;
-                const float unrotY = -dx * sinR + dy * cosR;
-                local->position.x = (std::abs(parentWorld->scale.x) > 1e-6f) ? (unrotX / parentWorld->scale.x) : 0.0f;
-                local->position.y = (std::abs(parentWorld->scale.y) > 1e-6f) ? (unrotY / parentWorld->scale.y) : 0.0f;
-            }
-            else
-            {
-                local->position.x = newT[0];
-                local->position.y = newT[1];
-            }
-        }
-        else if (m_gizmoOp == ImGuizmo::ROTATE)
-        {
-            world->rotation = newR[2];
-            local->rotation = parentWorld ? (newR[2] - parentWorld->rotation) : newR[2];
-        }
-        else if (m_gizmoOp == ImGuizmo::SCALE)
-        {
-            world->scale.x = newS[0];
-            world->scale.y = newS[1];
-
-            if (parentWorld)
-            {
-                if (std::abs(parentWorld->scale.x) > 1e-6f)
-                    local->scale.x = newS[0] / parentWorld->scale.x;
-                if (std::abs(parentWorld->scale.y) > 1e-6f)
-                    local->scale.y = newS[1] / parentWorld->scale.y;
-            }
-            else
-            {
-                local->scale.x = newS[0];
-                local->scale.y = newS[1];
-            }
-        }
+        if (auto ts = ecs->GetSystem<TransformSystem2D>())
+            ts->Update();
 
         if (m_ctxRef->scenePanelRef)
             m_ctxRef->scenePanelRef->MarkSceneAsDirty();
     }
+
+    return isUsing || isOver;
 }
 
 void ScenePanel::DrawRigidBodyDebug(ImVec2 imgMin, ImVec2 imgSize)

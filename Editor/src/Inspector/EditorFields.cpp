@@ -103,6 +103,7 @@ bool EditorFields::drawAxisFloat(const char* axisLabel, const char* dragId, floa
 
 void EditorFields::beginRow(const char* name)
 {
+    ++fieldCount;
     ImGui::TableNextRow();
     ImGui::PushID(name);
 
@@ -201,7 +202,8 @@ void EditorFields::Float(const char* name, float* value,
     float speed, float vmin, float vmax, bool allowInfinity, float infinitySign)
 {
     beginRow(name);
-    drawFloatWidget(*value, speed, vmin, vmax, allowInfinity, infinitySign);
+    if (drawFloatWidget(*value, speed, vmin, vmax, allowInfinity, infinitySign))
+        anyChanged = true;
     endRow();
 }
 
@@ -211,7 +213,10 @@ void EditorFields::Float(const char* name, std::function<float()> get, std::func
     beginRow(name);
     float v = get();
     if (drawFloatWidget(v, speed, vmin, vmax, allowInfinity, infinitySign))
+    {
         set(v);
+        anyChanged = true;
+    }
     endRow();
 }
 
@@ -241,7 +246,8 @@ bool EditorFields::drawIntWidget(int& v, float speed, int vmin, int vmax)
 void EditorFields::Int(const char* name, int* value, float speed, int vmin, int vmax)
 {
     beginRow(name);
-    drawIntWidget(*value, speed, vmin, vmax);
+    if (drawIntWidget(*value, speed, vmin, vmax))
+        anyChanged = true;
     endRow();
 }
 
@@ -251,7 +257,10 @@ void EditorFields::Int(const char* name, std::function<int()> get, std::function
     beginRow(name);
     int v = get();
     if (drawIntWidget(v, speed, vmin, vmax))
+    {
         set(v);
+        anyChanged = true;
+    }
     endRow();
 }
 
@@ -277,7 +286,8 @@ bool EditorFields::drawVec2Widget(Vector2& v, float speed)
 void EditorFields::Vec2(const char* name, Vector2* value, float speed)
 {
     beginRow(name);
-    drawVec2Widget(*value, speed);
+    if (drawVec2Widget(*value, speed))
+        anyChanged = true;
     endRow();
 }
 
@@ -287,7 +297,10 @@ void EditorFields::Vec2(const char* name, std::function<Vector2()> get, std::fun
     beginRow(name);
     Vector2 v = get();
     if (drawVec2Widget(v, speed))
+    {
         set(v);
+        anyChanged = true;
+    }
     endRow();
 }
 
@@ -299,7 +312,8 @@ bool EditorFields::drawBoolWidget(bool& v)
 void EditorFields::Bool(const char* name, bool* value)
 {
     beginRow(name);
-    drawBoolWidget(*value);
+    if (drawBoolWidget(*value))
+        anyChanged = true;
     endRow();
 }
 
@@ -308,7 +322,10 @@ void EditorFields::Bool(const char* name, std::function<bool()> get, std::functi
     beginRow(name);
     bool v = get();
     if (drawBoolWidget(v))
+    {
         set(v);
+        anyChanged = true;
+    }
     endRow();
 }
 
@@ -333,7 +350,8 @@ bool EditorFields::drawStringWidget(std::string& v)
 void EditorFields::String(const char* name, std::string* value)
 {
     beginRow(name);
-    drawStringWidget(*value);
+    if (drawStringWidget(*value))
+        anyChanged = true;
     endRow();
 }
 
@@ -342,7 +360,60 @@ void EditorFields::String(const char* name, std::function<std::string()> get, st
     beginRow(name);
     std::string v = get();
     if (drawStringWidget(v))
+    {
         set(v);
+        anyChanged = true;
+    }
+    endRow();
+}
+
+bool EditorFields::drawColorWidget(struct Color& v)
+{
+    pushFieldStyle();
+    float col[4] = {
+        v.r / 255.0f,
+        v.g / 255.0f,
+        v.b / 255.0f,
+        v.a / 255.0f
+    };
+
+    ImGui::SetNextItemWidth(-1.0f);
+    bool changed = false;
+    if (ImGui::ColorEdit4("##col", col, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf))
+    {
+        auto toByte = [](float f) -> uint8_t
+        {
+            return static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(f * 255.0f)), 0, 255));
+        };
+        v.r = toByte(col[0]);
+        v.g = toByte(col[1]);
+        v.b = toByte(col[2]);
+        v.a = toByte(col[3]);
+        changed = true;
+    }
+
+    popFieldStyle();
+    return changed;
+}
+
+void EditorFields::Color(const char* name, struct Color* value)
+{
+    if (!value) return;
+    beginRow(name);
+    if (drawColorWidget(*value))
+        anyChanged = true;
+    endRow();
+}
+
+void EditorFields::Color(const char* name, std::function<struct Color()> get, std::function<void(struct Color)> set)
+{
+    beginRow(name);
+    struct Color v = get();
+    if (drawColorWidget(v))
+    {
+        set(v);
+        anyChanged = true;
+    }
     endRow();
 }
 
@@ -357,15 +428,22 @@ void EditorFields::Path(const char* label, std::string* path, const char* filter
     char buf[512];
     std::snprintf(buf, sizeof(buf), "%s", path->c_str());
     if (ImGui::InputTextWithHint("##v", "None (Asset Path)", buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue))
+    {
         *path = buf;
+        anyChanged = true;
+    }
 
     ImGui::SameLine(0.0f, 4.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.12f, 0.14f, 1.00f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.16f, 0.19f, 1.00f));
     if (ImGui::Button("...##browse", ImVec2(btnW, ImGui::GetFrameHeight())) && requestPicker)
     {
-        requestPicker("##pickerPath", filterExt,
-            [path](const std::string& picked) { *path = picked; });
+        requestPicker("##pickerPath", filterExt ? filterExt : "",
+            [this, path](const std::string& picked)
+            {
+                *path = picked;
+                anyChanged = true;
+            });
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Browse asset");
@@ -373,6 +451,16 @@ void EditorFields::Path(const char* label, std::string* path, const char* filter
 
     endRow();
     popFieldStyle();
+}
+
+void EditorFields::Path(const char* label, std::function<std::string()> get, std::function<void(std::string)> set,
+    const char* filterExt)
+{
+    std::string v = get();
+    const std::string before = v;
+    Path(label, &v, filterExt);
+    if (v != before)
+        set(v);
 }
 
 void EditorFields::Group(const char* label, std::function<void()> body)
@@ -414,7 +502,8 @@ bool EditorFields::drawEnumWidget(int& v, const char* const* items, int itemCoun
 void EditorFields::Enum(const char* name, int* value, const char* const* items, int itemCount)
 {
     beginRow(name);
-    drawEnumWidget(*value, items, itemCount);
+    if (drawEnumWidget(*value, items, itemCount))
+        anyChanged = true;
     endRow();
 }
 
@@ -424,7 +513,10 @@ void EditorFields::Enum(const char* name, std::function<int()> get, std::functio
     beginRow(name);
     int v = get();
     if (drawEnumWidget(v, items, itemCount))
+    {
         set(v);
+        anyChanged = true;
+    }
     endRow();
 }
 
@@ -439,6 +531,7 @@ void EditorFields::Disabled(bool disabled, std::function<void()> body)
 
 void EditorFields::Button(const char* label, std::function<void()> onClick)
 {
+    ++fieldCount;
     ImGui::TableNextRow();
     ImGui::PushID(label);
     ImGui::TableSetColumnIndex(1);

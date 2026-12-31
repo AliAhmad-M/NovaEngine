@@ -25,8 +25,10 @@ void CameraSystem2D::Update(float dt)
     auto* cameraSet = m_ecsRef->GetComponentSparseSet<Camera2D>();
     auto* worldTransformSet = m_ecsRef->GetComponentSparseSet<WorldTransform2D>();
 
-    int windowWidth, windowHeight;
-    m_windowRef->GetSize(&windowWidth, &windowHeight);
+    int windowWidth = m_viewportOverrideW;
+    int windowHeight = m_viewportOverrideH;
+    if (windowWidth <= 0 || windowHeight <= 0)
+        m_windowRef->GetSize(&windowWidth, &windowHeight);
 
     EntityID mainCamEntity = INVALID_ENTITY;
 

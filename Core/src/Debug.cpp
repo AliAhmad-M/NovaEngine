@@ -7,23 +7,64 @@ using namespace Nova;
 
 std::vector<LogEntry> Debug::s_entries;
 std::mutex            Debug::s_mutex;
+Debug::LogSinkFn      Debug::s_boundSink = nullptr;
 
-/**
- * @brief Formats and stores a log entry.
- * @param level Severity level of the entry.
- * @param format printf-style format string.
- * @param args Variadic argument list matching the format string.
- */
+void Debug::BindSink(LogSinkFn sink)
+{
+    s_boundSink = sink;
+}
+
+void Debug::PushRaw(LogLevel level, const char* message)
+{
+    if (!message) return;
+
+    if (s_boundSink)
+    {
+        s_boundSink(level, message);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        s_entries.push_back({ level, std::string(message) });
+        if (s_entries.size() > 500)
+            s_entries.erase(s_entries.begin());
+    }
+
+    switch (level)
+    {
+    case LogLevel::Info:
+        fprintf(stdout, "[INFO]: %s\n", message);
+        break;
+    case LogLevel::Warn:
+        fprintf(stderr, "[WARN]: %s\n", message);
+        break;
+    case LogLevel::Error:
+        fprintf(stderr, "[ERROR]: %s\n", message);
+        break;
+    default:
+        fprintf(stdout, "%s\n", message);
+        break;
+    }
+}
+
+std::vector<LogEntry> Debug::CopyEntries()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    return s_entries;
+}
+
+void Debug::Clear()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    s_entries.clear();
+}
+
 void Debug::pushEntry(LogLevel level, const char* format, va_list args)
 {
-    char buf[1024];
+    char buf[2048];
     vsnprintf(buf, sizeof(buf), format, args);
-
-    std::lock_guard<std::mutex> lock(s_mutex);
-    s_entries.push_back({ level, std::string(buf) });
-
-    if (s_entries.size() > 500)
-        s_entries.erase(s_entries.begin());
+    PushRaw(level, buf);
 }
 
 void Debug::Log(const char* format, ...)
@@ -32,11 +73,6 @@ void Debug::Log(const char* format, ...)
     va_start(args, format);
     pushEntry(LogLevel::Log, format, args);
     va_end(args);
-
-    va_start(args, format);
-    vfprintf(stdout, format, args);
-    va_end(args);
-    fprintf(stdout, "\n");
 }
 
 void Debug::LogInfo(const char* format, ...)
@@ -45,12 +81,6 @@ void Debug::LogInfo(const char* format, ...)
     va_start(args, format);
     pushEntry(LogLevel::Info, format, args);
     va_end(args);
-
-    va_start(args, format);
-    fprintf(stdout, "[INFO]: ");
-    vfprintf(stdout, format, args);
-    va_end(args);
-    fprintf(stdout, "\n");
 }
 
 void Debug::LogWarn(const char* format, ...)
@@ -59,12 +89,6 @@ void Debug::LogWarn(const char* format, ...)
     va_start(args, format);
     pushEntry(LogLevel::Warn, format, args);
     va_end(args);
-
-    va_start(args, format);
-    fprintf(stderr, "[WARN]: ");
-    vfprintf(stderr, format, args);
-    va_end(args);
-    fprintf(stderr, "\n");
 }
 
 void Debug::LogError(const char* format, ...)
@@ -73,12 +97,6 @@ void Debug::LogError(const char* format, ...)
     va_start(args, format);
     pushEntry(LogLevel::Error, format, args);
     va_end(args);
-
-    va_start(args, format);
-    fprintf(stderr, "[ERROR]: ");
-    vfprintf(stderr, format, args);
-    va_end(args);
-    fprintf(stderr, "\n");
 }
 
 void Debug::LogErrorAndExit(const char* format, ...)
@@ -87,12 +105,6 @@ void Debug::LogErrorAndExit(const char* format, ...)
     va_start(args, format);
     pushEntry(LogLevel::Error, format, args);
     va_end(args);
-
-    va_start(args, format);
-    fprintf(stderr, "[ERROR]: ");
-    vfprintf(stderr, format, args);
-    va_end(args);
-    fprintf(stderr, "\n");
 
     exit(1);
 }

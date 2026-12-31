@@ -53,6 +53,29 @@ static void ToggleButton(const char* label, bool& value, ImVec4 onColor, const c
         ImGui::SetTooltip("%s", tooltip);
 }
 
+static bool ParseFileLineFromLog(const std::string& msg, std::string& outFile, int& outLine)
+{
+    const size_t colonClose = msg.find("): ");
+    if (colonClose == std::string::npos) return false;
+    const size_t openParen = msg.rfind('(', colonClose);
+    if (openParen == std::string::npos || openParen == 0) return false;
+
+    const std::string pathPart = msg.substr(0, openParen);
+    const std::string linePart = msg.substr(openParen + 1, colonClose - openParen - 1);
+    if (pathPart.empty() || linePart.empty()) return false;
+
+    try
+    {
+        outLine = std::stoi(linePart);
+        outFile = pathPart;
+        return outLine > 0;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
 static bool ContainsNoCase(const std::string& hay, const char* needle)
 {
     auto it = std::search(hay.begin(), hay.end(), needle, needle + strlen(needle),
@@ -65,7 +88,8 @@ void ConsolePanel::Draw()
     ImGui::Begin(NOVA_WIN_CONSOLE, nullptr, ImGuiWindowFlags_NoMove);
 
     static const std::vector<LogEntry> kEmptyEntries;
-    const auto& entries = m_suppressLogs ? kEmptyEntries : Debug::GetEntries();
+    const std::vector<LogEntry> copiedEntries = m_suppressLogs ? kEmptyEntries : Debug::CopyEntries();
+    const auto& entries = copiedEntries;
 
     // Count per level (shown on the toggle buttons, like Unity)
     int nLog = 0, nInfo = 0, nWarn = 0, nError = 0;
@@ -187,8 +211,23 @@ void ConsolePanel::Draw()
 
         if (clicked) { m_selected = i; rowClicked = true; }
 
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+            std::string file;
+            int line = 0;
+            if (ParseFileLineFromLog(entry.message, file, line) && m_ctx && m_ctx->onOpenScript)
+                m_ctx->onOpenScript(file, line);
+        }
+
         if (ImGui::BeginPopupContextItem("##rowctx"))
         {
+            std::string file;
+            int line = 0;
+            if (ParseFileLineFromLog(entry.message, file, line) && m_ctx && m_ctx->onOpenScript)
+            {
+                if (ImGui::MenuItem("Open in Code Editor"))
+                    m_ctx->onOpenScript(file, line);
+            }
             if (ImGui::MenuItem("Copy"))
                 ImGui::SetClipboardText(entry.message.c_str());
             ImGui::EndPopup();

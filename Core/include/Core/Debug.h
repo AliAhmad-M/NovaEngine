@@ -25,6 +25,21 @@ namespace Nova
     class Debug
     {
     public:
+        using LogSinkFn = void(*)(LogLevel level, const char* message);
+
+        /**
+         * @brief Binds an external log sink callback (used across EXE/DLL boundary).
+         * @param sink Callback receiving formatted log messages, or nullptr to unbind.
+         */
+        static void BindSink(LogSinkFn sink);
+
+        /**
+         * @brief Pushes a pre-formatted log entry directly into storage and stdout/stderr.
+         * @param level Severity level of the entry.
+         * @param message Null-terminated message string.
+         */
+        static void PushRaw(LogLevel level, const char* message);
+
         /**
          * @brief Logs a formatted message at the default log level.
          * @param format printf-style format string.
@@ -62,9 +77,14 @@ namespace Nova
         static const std::vector<LogEntry>& GetEntries() { return s_entries; }
 
         /**
+         * @brief Returns a thread-safe snapshot of stored log entries.
+         */
+        static std::vector<LogEntry> CopyEntries();
+
+        /**
          * @brief Clears all stored log entries.
          */
-        static void Clear() { s_entries.clear(); }
+        static void Clear();
 
     private:
         /**
@@ -76,5 +96,6 @@ namespace Nova
         static void pushEntry(LogLevel level, const char* format, va_list args);
         static std::vector<LogEntry> s_entries;
         static std::mutex            s_mutex;
+        static LogSinkFn             s_boundSink;
     };
 }

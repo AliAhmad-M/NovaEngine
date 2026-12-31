@@ -9,3 +9,4 @@
 #define NOVA_WIN_ASSETS        ICON_FA_FOLDER_OPEN " Asset Browser###Asset Browser"
 #define NOVA_WIN_BUILD_OUTPUT  ICON_FA_HAMMER " Build Output###Build Output"
 #define NOVA_WIN_CONSOLE       ICON_FA_TERMINAL " Console###Console"
+#define NOVA_WIN_CODE_EDITOR   ICON_FA_CODE " Code Editor###Code Editor"

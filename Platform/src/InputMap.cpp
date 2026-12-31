@@ -18,6 +18,15 @@ void InputMap::ClearBindings()
 	m_states.clear();
 }
 
+void InputMap::ResetStates()
+{
+	for (auto& [action, state] : m_states)
+	{
+		state.current = false;
+		state.previous = false;
+	}
+}
+
 void InputMap::Update(GLFWwindow* window) 
 {
     m_nativeWindow = window;

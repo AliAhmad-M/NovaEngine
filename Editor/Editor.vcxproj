@@ -153,6 +153,7 @@
     <ClCompile Include="src\FilePicker.cpp" />
     <ClCompile Include="src\Inspector\EditorFields.cpp" />
     <ClCompile Include="src\Panels\AssetBrowserPanel.cpp" />
+    <ClCompile Include="src\Panels\CodeEditorPanel.cpp" />
     <ClCompile Include="src\Panels\ConsolePanel.cpp" />
     <ClCompile Include="src\Panels\HierarchyPanel.cpp" />
     <ClCompile Include="src\Panels\InputMapPanel.cpp" />
@@ -163,6 +164,7 @@
     <ClCompile Include="src\Project\ProjectManager.cpp" />
     <ClCompile Include="src\Project\ProjectSettings.cpp" />
     <ClCompile Include="src\Project\ScriptHost.cpp" />
+    <ClCompile Include="src\Project\ScriptWatcher.cpp" />
     <ClCompile Include="src\Scene\SceneSerializer.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -172,6 +174,7 @@
     <ClInclude Include="include\Editor\FilePicker.h" />
     <ClInclude Include="include\Editor\Inspector\EditorFields.h" />
     <ClInclude Include="include\Editor\Panels\AssetBrowserPanel.h" />
+    <ClInclude Include="include\Editor\Panels\CodeEditorPanel.h" />
     <ClInclude Include="include\Editor\Context.h" />
     <ClInclude Include="include\Editor\Panels\ConsolePanel.h" />
     <ClInclude Include="include\Editor\Panels\HierarchyPanel.h" />
@@ -183,6 +186,7 @@
     <ClInclude Include="include\Editor\Project\ProjectManager.h" />
     <ClInclude Include="include\Editor\Project\ProjectSettings.h" />
     <ClInclude Include="include\Editor\Project\ScriptHost.h" />
+    <ClInclude Include="include\Editor\Project\ScriptWatcher.h" />
     <ClInclude Include="include\Editor\Scene\Scene.h" />
     <ClInclude Include="include\Editor\Scene\SceneSerializer.h" />
     <ClInclude Include="include\Editor\Theme.h" />

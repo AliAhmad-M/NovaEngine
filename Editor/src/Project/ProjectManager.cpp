@@ -15,12 +15,14 @@ namespace fs = std::filesystem;
 using namespace Nova::Editor;
 
 static const char* kCMakeTemplate = R"CMAKE(cmake_minimum_required(VERSION 3.20)
+cmake_policy(SET CMP0091 NEW)
 
 project("@NAME@" LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
 # Supplied by the Nova Editor when the project is configured
 set(NOVA_SDK_DIR "" CACHE PATH "Nova SDK location")
@@ -60,7 +62,7 @@ endif()
 # Group files in Visual Studio Solution Explorer to match physical folders
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${GAME_SOURCES})
 
-# Game executable
+# Standalone game executable
 add_executable(Game
     ${GAME_SOURCES}
 )
@@ -87,7 +89,7 @@ target_compile_definitions(Game PRIVATE
     PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-# Script DLL for the editor hot-reloading
+# GameCode / Script DLL for Play-in-Editor and hot-reloading
 file(GLOB_RECURSE SCRIPT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/*.cxx"
@@ -101,34 +103,44 @@ file(GLOB_RECURSE SCRIPT_SOURCES CONFIGURE_DEPENDS
 
 list(FILTER SCRIPT_SOURCES EXCLUDE REGEX ".*/build/.*")
 
+set(GAMECODE_ALL_SOURCES ${SCRIPT_SOURCES})
+if(DEFINED NOVA_GAMECODE_BRIDGE_SRC AND EXISTS "${NOVA_GAMECODE_BRIDGE_SRC}")
+    list(APPEND GAMECODE_ALL_SOURCES "${NOVA_GAMECODE_BRIDGE_SRC}")
+endif()
+
+add_library(GameScripts SHARED
+    ${GAMECODE_ALL_SOURCES}
+)
+
 if(SCRIPT_SOURCES)
-    add_library(GameScripts SHARED
-        ${SCRIPT_SOURCES}
-    )
-
     source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SCRIPT_SOURCES})
+endif()
 
-    set_target_properties(GameScripts PROPERTIES
-        OUTPUT_NAME "GameScripts"
-        RUNTIME_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/bin/$<CONFIG>"
-    )
+set_target_properties(GameScripts PROPERTIES
+    OUTPUT_NAME "GameScripts"
+    RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_BINARY_DIR}/bin/$<CONFIG>"
+)
 
-    target_include_directories(GameScripts PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/scripts"
-    )
+target_include_directories(GameScripts PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+)
 
-    target_link_libraries(GameScripts PRIVATE
-        Nova::Engine
-    )
+target_link_libraries(GameScripts PRIVATE
+    Nova::Engine
+)
 
-    target_compile_definitions(GameScripts PRIVATE
-        PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-else()
-    add_custom_target(GameScripts
-        COMMAND ${CMAKE_COMMAND} -E echo "No scripts to build yet."
+target_compile_definitions(GameScripts PRIVATE
+    PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    NOVA_GAMECODE_DLL=1
+)
+
+if(MSVC)
+    target_compile_options(GameScripts PRIVATE /Zi)
+    target_link_options(GameScripts PRIVATE
+        /DEBUG
+        "/PDB:$<TARGET_FILE_DIR:GameScripts>/GameScripts$(NOVA_PDB_SUFFIX).pdb"
     )
 endif()
 )CMAKE";
@@ -794,10 +806,12 @@ bool ProjectManager::Open(
                 needsUpdate = true;
             }
 
-            // If older CMakeLists.txt doesn't have source_group or *.h globbing, upgrade it
+            // Upgrade older CMakeLists.txt missing GameCode bridge / unique PDB / header globbing
             if (content.find("*.h") == std::string::npos ||
                 content.find("source_group") == std::string::npos ||
-                content.find("PROJECT_LABEL") == std::string::npos)
+                content.find("PROJECT_LABEL") == std::string::npos ||
+                content.find("NOVA_GAMECODE_BRIDGE_SRC") == std::string::npos ||
+                content.find("NOVA_PDB_SUFFIX") == std::string::npos)
             {
                 content = kCMakeTemplate;
                 replaceAll(content, "@NAME@", p.name);

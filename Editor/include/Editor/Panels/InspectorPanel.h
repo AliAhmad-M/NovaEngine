@@ -124,6 +124,7 @@ namespace Nova::Editor
         {
             std::string scriptPath;
             std::string behaviorName;
+            Json serializedFields = Json::Object();
         };
 
         using ComponentClipboard = std::variant<
@@ -137,7 +138,13 @@ namespace Nova::Editor
 
         bool hasComponent(EntityID entity, ComponentKind kind) const;
         std::vector<ComponentKind>& getComponentOrder(const Scene* scene, EntityID entity);
-        static bool beginComponentHeader(const char* name, ComponentMenuState& menu, ImTextureID icon = 0);
+        static bool beginComponentHeader(const char* name, ComponentMenuState& menu,
+            const char* iconGlyph = nullptr, ImVec4 iconColor = ImVec4(1, 1, 1, 1));
+
+        /**
+         * @brief Draws the multi-selection summary and shared Transform2D editor.
+         */
+        void drawMultiSelection();
 
         /**
          * @brief Draws the menu for adding components to the selected entity.
@@ -164,15 +171,8 @@ namespace Nova::Editor
 
         // Per-entity display order for Move Up / Move Down
         std::unordered_map<const Scene*, std::unordered_map<EntityID, std::vector<ComponentKind>>> m_componentOrder;
+
         // Component clipboard for Copy Component / Paste Component Values
         ComponentClipboard m_clipboard;
-
-        // Component icons
-        Texture* m_iconTransform = nullptr;
-        Texture* m_iconSprite = nullptr;
-        Texture* m_iconCamera = nullptr;
-        Texture* m_iconRigidbody = nullptr;
-        Texture* m_iconTilemap = nullptr;
-        Texture* m_iconScript = nullptr;
     };
 }

@@ -89,4 +89,7 @@ if(NOT TARGET Nova::Engine)
         Nova::Runtime Nova::ThirdParty)
 endif()
 
+# ---- GameCode DLL host bridge source ----
+set(NOVA_GAMECODE_BRIDGE_SRC "${NOVA_ROOT}/src/GameCodeBridge.cpp")
+
 set(Nova_FOUND TRUE)

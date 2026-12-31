@@ -16,6 +16,7 @@ echo ============================================
 
 mkdir "%SDK%\include" 2>nul
 mkdir "%SDK%\lib\%CONFIG%" 2>nul
+mkdir "%SDK%\src" 2>nul
 
 rem ---- Nova's own modules ----
 for %%M in (Core Platform Graphics Physics World Runtime) do (
@@ -31,10 +32,20 @@ for %%M in (Core Platform Graphics Physics World Runtime) do (
     )
 )
 
+rem ---- GameCode DLL bridge ----
+if exist "%ROOT%Runtime\src\GameCodeBridge.cpp" (
+    echo [stage_sdk] Copying GameCodeBridge.cpp...
+    copy /Y "%ROOT%Runtime\src\GameCodeBridge.cpp" "%SDK%\src\GameCodeBridge.cpp" >nul
+)
+
 rem ---- vcpkg packages ----
-echo [stage_sdk] Copying vcpkg_installed...
-robocopy "%ROOT%vcpkg_installed" "%SDK%\vcpkg_installed" /E /NFL /NDL /NJH /NJS >nul
-if errorlevel 8 echo [stage_sdk] WARNING: vcpkg_installed copy failed
+if exist "%ROOT%vcpkg_installed" (
+    echo [stage_sdk] Copying vcpkg_installed...
+    robocopy "%ROOT%vcpkg_installed" "%SDK%\vcpkg_installed" /E /NFL /NDL /NJH /NJS >nul
+    if errorlevel 8 echo [stage_sdk] WARNING: vcpkg_installed copy failed
+) else (
+    echo [stage_sdk] Skipping vcpkg_installed copy - already staged or external
+)
 
 rem ---- CMake config ----
 echo [stage_sdk] Copying NovaConfig.cmake...

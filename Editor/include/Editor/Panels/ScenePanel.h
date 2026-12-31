@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/ECS/ECS.h>
+#include <Core/Utilities/Json.h>
 #include <Graphics/Components/Camera2D.h>
 #include <Runtime/Scene/SceneManager.h>
 #include <Editor/Context.h>
@@ -77,20 +78,62 @@ namespace Nova::Editor
          */
         void SetActiveSceneFilePath(const std::string& filePath);
         /**
-         * @brief Starts a script-only build.
+         * @brief Starts a full standalone Game.exe build.
          * @param onComplete Optional callback invoked with the build result.
          * @return True if the build was started.
          */
         bool BuildOnly(std::function<void(bool)> onComplete = nullptr);
         /**
-         * @brief Builds scripts immediately.
-         * @param onComplete Optional callback invoked with the build result.
+         * @brief Builds the standalone Game.exe and optionally launches it.
+         * @param launchAfter True to launch Game.exe if the build succeeds.
          */
-        void BuildScriptsNow(std::function<void(bool)> onComplete = nullptr);
+        void BuildStandaloneGame(bool launchAfter);
+        /**
+         * @brief Builds scripts (GameScripts DLL) immediately.
+         * @param onComplete Optional callback invoked with the build result.
+         * @param forceConfigure True to force running CMake configure before building.
+         */
+        void BuildScriptsNow(std::function<void(bool)> onComplete = nullptr, bool forceConfigure = false);
         /**
          * @brief Requests a debounced script build.
+         * @param forceConfigure True to force running CMake configure before building.
          */
-        void RequestScriptBuild();
+        void RequestScriptBuild(bool forceConfigure = false);
+        /**
+         * @brief Enters Play-in-Editor mode, snapshotting the active scene for exact restore on Stop.
+         */
+        void Play();
+        /**
+         * @brief Toggles between Playing and Paused states.
+         */
+        void TogglePause();
+        /**
+         * @brief Advances Play-in-Editor simulation by one single frame (pausing if currently running).
+         */
+        void StepFrame();
+        /**
+         * @brief Stops Play-in-Editor mode and restores the exact pre-Play scene state.
+         */
+        void Stop();
+        /**
+         * @brief Consumes any pending single-frame step request.
+         * @return True if a single step should execute this frame.
+         */
+        bool ConsumeStepRequest();
+        /**
+         * @brief Returns true when the scene viewport image is currently hovered or focused.
+         */
+        bool IsViewportFocused() const { return m_viewportFocused; }
+
+        /**
+         * @brief Optional callback invoked right before entering Play mode to sync project settings to runtime.
+         */
+        std::function<void()> onBeforeEnterPlay;
+
+        /**
+         * @brief Callback invoked whenever a GameScripts-only build finishes.
+         */
+        std::function<void(bool succeeded)> onScriptsBuildFinished;
         /**
          * @brief Polls asynchronous build state and dispatches completion callbacks.
          */
@@ -122,9 +165,18 @@ namespace Nova::Editor
          */
         void MarkSceneAsDirty();
         /**
-         * @brief Draws the transform gizmo for the selected entity.
+         * @brief Draws the transform gizmo for the selected entity or multi-selection group.
+         * @param imgMin Top-left viewport position in screen space.
+         * @param imgSize Viewport size in pixels.
+         * @return True if the gizmo is hovered or actively being dragged (consumes mouse input).
          */
-        void DrawGizmo();
+        bool DrawGizmo(ImVec2 imgMin, ImVec2 imgSize);
+        /**
+         * @brief Draws editor-only icons for sizeless entities and selection outlines in the viewport.
+         * @param imgMin Top-left viewport position in screen space.
+         * @param imgSize Viewport size in pixels.
+         */
+        void DrawSceneIconsAndOutlines(ImVec2 imgMin, ImVec2 imgSize);
         /**
          * @brief Draws camera/view outlines in the viewport.
          * @param imgMin Top-left viewport position in screen space.
@@ -222,6 +274,15 @@ namespace Nova::Editor
          */
         void drawNoScenePlaceholder();
         /**
+         * @brief Handles viewport click selection, overlap cycling, and box selection.
+         */
+        void handleViewportSelection(ImVec2 imgMin, ImVec2 imgSize, bool viewportHovered, bool gizmoConsumed);
+
+        /**
+         * @brief Clears transient viewport selection/box-drag state (e.g. on tab switch or Play).
+         */
+        void resetViewportSelectionState();
+        /**
          * @brief Handles active tab changes.
          * @param newIndex Newly active tab index.
          */
@@ -253,7 +314,7 @@ namespace Nova::Editor
          * @param onComplete Optional completion callback.
          * @return True if the build was started.
          */
-        bool startBuild(bool scriptsOnly, std::function<void(bool)> onComplete);
+        bool startBuild(bool scriptsOnly, bool forceConfigure, std::function<void(bool)> onComplete);
         /**
          * @brief Appends text to the build log.
          * @param text Text to append.
@@ -337,8 +398,29 @@ namespace Nova::Editor
         std::thread         m_buildThread;
         std::function<void(bool)> m_buildCompletion;
         bool m_scriptBuildPending = false;
+        bool m_scriptBuildForceConfigure = false;
+        bool m_lastBuildWasScriptsOnly = false;
         std::chrono::steady_clock::time_point m_scriptBuildDue;
         std::vector<std::function<void(bool)>> m_scriptBuildCompletions;
+
+        // Play-in-Editor snapshot & restore state
+        Json                  m_playSnapshot;
+        bool                  m_prePlayDirty = false;
+        int                   m_prePlaySelectedEntity = -1;
+        std::vector<EntityID> m_prePlaySelection;
+        Vector2               m_prePlayCamOffset = Vector2::ZERO;
+        float                 m_prePlayCamZoom = 1.0f;
+        bool                  m_stepRequested = false;
+        bool                  m_viewportFocused = false;
+
+        // Viewport selection, overlap cycling, and box-drag state
+        bool                  m_mouseDownInViewport = false;
+        bool                  m_boxSelecting = false;
+        bool                  m_boxAdditive = false;
+        ImVec2                m_dragStartScreen = ImVec2(0.0f, 0.0f);
+        ImVec2                m_lastPickScreenPos = ImVec2(-1e9f, -1e9f);
+        std::vector<EntityID> m_lastPickCandidates;
+        size_t                m_lastPickIndex = 0;
 
         ECS* m_ecsRef;
         SceneManager* m_sceneManagerRef;

@@ -147,6 +147,13 @@ void Engine::ConfigureWindow(int width, int height, int windowMode, bool resizab
     m_window.SetWindowMode(windowMode, m_baseWidth, m_baseHeight);
 }
 
+void Engine::SetGameViewportConfig(int baseWidth, int baseHeight, int stretchMode)
+{
+    m_baseWidth   = std::max(1, baseWidth);
+    m_baseHeight  = std::max(1, baseHeight);
+    m_stretchMode = std::clamp(stretchMode, 0, 2);
+}
+
 void Engine::Update()
 {
     double lastTime = glfwGetTime();
@@ -178,6 +185,7 @@ void Engine::Update()
 
 void Engine::UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight)
 {
+    m_cameraSystem2dRef->SetViewportOverride(0, 0);
     m_transformSystem2dRef->Update();
     m_tilemapSystem2dRef->Update();
 
@@ -194,6 +202,85 @@ void Engine::UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight)
     m_spriteSystem2dRef->Update();
     m_renderer.Flush();
 
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void Engine::UpdatePlayMode(unsigned int targetFBO, int vpWidth, int vpHeight,
+    float dt, bool stepSimulation, bool allowInput)
+{
+    m_deltaTime = dt;
+
+    const int logicalW = std::max(1, m_baseWidth);
+    const int logicalH = std::max(1, m_baseHeight);
+    const float projW = static_cast<float>(logicalW);
+    const float projH = static_cast<float>(logicalH);
+
+    // Match the game's logical resolution for camera clamping & sprite culling
+    m_cameraSystem2dRef->SetViewportOverride(logicalW, logicalH);
+
+    if (stepSimulation)
+    {
+        m_sceneManager.ApplyPendingScene();
+
+        if (allowInput)
+            m_inputMap.Update(m_window.GetNativeWindow());
+        else
+            m_inputMap.ResetStates();
+
+        m_rigidBodySystem2dRef->Update(dt);
+        m_transformSystem2dRef->Update();
+        m_tilemapSystem2dRef->Update();
+        m_cameraSystem2dRef->Update(dt);
+    }
+    else
+    {
+        m_transformSystem2dRef->Update();
+        m_tilemapSystem2dRef->Update();
+        m_cameraSystem2dRef->Update(0.0f);
+    }
+
+    // Fit the logical game resolution cleanly inside the editor viewport FBO
+    int drawX = 0;
+    int drawY = 0;
+    int drawW = std::max(1, vpWidth);
+    int drawH = std::max(1, vpHeight);
+    if (m_stretchMode != 1) // Preserve aspect ratio (fit-to-view with letterbox/pillarbox bars)
+    {
+        const float scale = std::min(
+            static_cast<float>(drawW) / projW,
+            static_cast<float>(drawH) / projH);
+        drawW = std::max(1, static_cast<int>(projW * scale + 0.5f));
+        drawH = std::max(1, static_cast<int>(projH * scale + 0.5f));
+        drawX = (vpWidth - drawW) / 2;
+        drawY = (vpHeight - drawH) / 2;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+
+    // Clear entire FBO for letterbox/pillarbox bars
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, vpWidth, vpHeight);
+    glClearColor(0.05f, 0.05f, 0.07f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // Clear & render the fitted game viewport rect
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(drawX, drawY, drawW, drawH);
+    glViewport(drawX, drawY, drawW, drawH);
+    glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    Matrix4x4 projection = Matrix4x4::CreateOrthographicOffCenter(
+        0.0f, projW, projH, 0.0f, -100.0f, 100.0f);
+
+    m_spriteSystem2dRef->SetViewportSize(logicalW, logicalH);
+    m_renderer.Begin(projection);
+    m_spriteSystem2dRef->Update();
+    if (stepSimulation)
+        m_scriptSystemRef->Update(dt);
+    m_renderer.Flush();
+
+    glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 

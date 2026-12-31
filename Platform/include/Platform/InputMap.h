@@ -27,6 +27,11 @@ namespace Nova
         void ClearBindings();
 
         /**
+         * @brief Clears current and previous pressed states without removing bindings.
+         */
+        void ResetStates();
+
+        /**
          * @brief Polls and updates key and mouse states for the frame.
          * @param window Pointer to the active GLFW window.
          */

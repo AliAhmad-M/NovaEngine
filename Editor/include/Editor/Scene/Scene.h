@@ -142,6 +142,13 @@ namespace Nova::Editor
             return nullptr;
         }
 
+        const SceneEntity* FindEntity(EntityID id) const
+        {
+            for (const auto& e : m_entities)
+                if (e.id == id) return &e;
+            return nullptr;
+        }
+
         // Set parent of an entity
         /**
          * @brief Sets the parent of an entity and updates ECS parent data.

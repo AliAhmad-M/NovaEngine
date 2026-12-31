@@ -123,6 +123,9 @@ namespace Nova::Editor
          */
         void String(const char* name, std::function<std::string()> get, std::function<void(std::string)> set) override;
 
+        void Color(const char* name, struct Color* value) override;
+        void Color(const char* name, std::function<struct Color()> get, std::function<void(struct Color)> set) override;
+
         /** @brief Callback type used to request a file picker popup. */
         using PickerFn = std::function<void(const char* popupId, const char* ext,
             std::function<void(const std::string&)> onConfirm)>;
@@ -130,13 +133,21 @@ namespace Nova::Editor
         /** @brief Optional picker request callback supplied by the inspector panel. */
         PickerFn requestPicker;
 
+        /** @brief Set to true if any field widget was modified during this ReflectFields pass. */
+        bool anyChanged = false;
+
+        /** @brief Number of fields/rows rendered during this ReflectFields pass. */
+        int fieldCount = 0;
+
         /**
          * @brief Draws a path field with a picker button.
          * @param label Field label.
          * @param path Path string to edit.
          * @param filterExt File extension filter.
          */
-        void Path(const char* label, std::string* path, const char* filterExt) override;
+        void Path(const char* label, std::string* path, const char* filterExt = "") override;
+        void Path(const char* label, std::function<std::string()> get, std::function<void(std::string)> set,
+            const char* filterExt = "") override;
 
         /**
          * @brief Draws a collapsible group of fields.
@@ -184,7 +195,7 @@ namespace Nova::Editor
          * @brief Begins a labeled inspector row.
          * @param name Row label.
          */
-        static void beginRow(const char* name);
+        void beginRow(const char* name);
 
         /**
          * @brief Ends the current inspector row.
@@ -267,6 +278,7 @@ namespace Nova::Editor
          * @return True when the value changed.
          */
         static bool drawStringWidget(std::string& v);
+        static bool drawColorWidget(struct Color& v);
 
         /**
          * @brief Draws an enum combo widget.

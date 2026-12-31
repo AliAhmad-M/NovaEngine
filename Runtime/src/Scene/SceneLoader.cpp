@@ -54,6 +54,8 @@ namespace
         BehaviorScript bs;
         bs.scriptPath = j.Value("scriptPath", "");
         bs.behaviorName = j.Value("behaviorName", "");
+        if (j.Contains("fields") && j["fields"].IsObject())
+            bs.serializedFields = j["fields"];
         return bs;
     }
 
@@ -183,7 +185,6 @@ namespace
 
 bool SceneLoader::Load(const std::string& path, std::vector<LoadedEntity>* outEntities)
 {
-    ECS* ecs = Services::Fetch<ECS>();
     s_loader = Services::Fetch<ContentLoader>();
 
     const Json* rootPtr = s_loader ? s_loader->LoadJson(path, true) : nullptr;
@@ -193,7 +194,25 @@ bool SceneLoader::Load(const std::string& path, std::vector<LoadedEntity>* outEn
         return false;
     }
 
-    const Json& root = *rootPtr;
+    if (!LoadFromJson(*rootPtr, outEntities))
+        return false;
+
+    Debug::LogInfo("Loaded '%s' (%zu entities)",
+        path.c_str(), (*rootPtr)["entities"].Size());
+    return true;
+}
+
+bool SceneLoader::LoadFromJson(const Json& root, std::vector<LoadedEntity>* outEntities)
+{
+    ECS* ecs = Services::Fetch<ECS>();
+    s_loader = Services::Fetch<ContentLoader>();
+
+    if (!ecs || !root.IsObject() || !root.Contains("entities") || !root["entities"].IsArray())
+    {
+        Debug::LogError("Failed to load scene from JSON: invalid structure");
+        return false;
+    }
+
     const Json& entities = root["entities"];
 
     ecs->DeleteAllEntities();
@@ -252,7 +271,5 @@ bool SceneLoader::Load(const std::string& path, std::vector<LoadedEntity>* outEn
             outEntities->push_back({ entity, entityJson.Value("name", "Entity"), remappedParentId });
     }
 
-    Debug::LogInfo("Loaded '%s' (%zu entities)",
-        path.c_str(), entities.Size());
     return true;
 }

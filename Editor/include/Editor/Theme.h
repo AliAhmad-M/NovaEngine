@@ -120,11 +120,13 @@ namespace Nova::Editor::Theme
         style.GrabMinSize      = 9.0f;
 
         // Borders - defined panels like Unreal
-        style.WindowBorderSize = 1.0f;
-        style.ChildBorderSize  = 1.0f;
-        style.PopupBorderSize  = 1.0f;
-        style.FrameBorderSize  = 0.0f;
-        style.TabBorderSize    = 0.0f;
+        style.WindowBorderSize   = 1.0f;
+        style.ChildBorderSize    = 1.0f;
+        style.PopupBorderSize    = 1.0f;
+        style.FrameBorderSize    = 0.0f;
+        style.TabBorderSize      = 0.0f;
+        style.TabBarBorderSize   = 1.0f;
+        style.TabBarOverlineSize = 2.0f;
 
         style.WindowMenuButtonPosition = ImGuiDir_None;
         style.WindowTitleAlign         = ImVec2(0.0f, 0.5f);
@@ -188,12 +190,14 @@ namespace Nova::Editor::Theme
         c[ImGuiCol_ResizeGripHovered] = Rgb(255, 255, 255, 0.18f);
         c[ImGuiCol_ResizeGripActive]  = Rgb(255, 255, 255, 0.28f);
 
-        // Tabs (Unreal-ish: dark inactive, lighter active)
-        c[ImGuiCol_Tab]                = Rgb(26, 26, 26);
-        c[ImGuiCol_TabHovered]         = Rgb(58, 58, 58);
-        c[ImGuiCol_TabActive]          = Base();
-        c[ImGuiCol_TabUnfocused]       = Rgb(22, 22, 22);
-        c[ImGuiCol_TabUnfocusedActive] = Base();
+        // Tabs: dark recessed inactive tabs, clearly elevated active tab with bright accent overline
+        c[ImGuiCol_Tab]                        = Rgb(24, 24, 26);
+        c[ImGuiCol_TabHovered]                 = Rgb(58, 66, 82);
+        c[ImGuiCol_TabSelected]                = Rgb(50, 60, 78);
+        c[ImGuiCol_TabSelectedOverline]        = accent;
+        c[ImGuiCol_TabDimmed]                  = Rgb(20, 20, 22);
+        c[ImGuiCol_TabDimmedSelected]          = Rgb(44, 50, 62);
+        c[ImGuiCol_TabDimmedSelectedOverline]  = Rgb(66, 133, 244, 0.65f);
 
         // Docking
         c[ImGuiCol_DockingPreview] = Rgb(66, 133, 244, 0.35f);

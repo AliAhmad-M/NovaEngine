@@ -39,12 +39,24 @@ namespace Nova
 		void Close();
 
 		/**
-		 * @brief Executes the UpdateEditMode operation.
-		 * @param targetFBO Parameter value.
-		 * @param vpWidth Parameter value.
-		 * @param vpHeight Parameter value.
+		 * @brief Updates transform/tilemap and renders the scene in Edit mode to targetFBO.
+		 * @param targetFBO OpenGL framebuffer object ID.
+		 * @param vpWidth Viewport width in pixels.
+		 * @param vpHeight Viewport height in pixels.
 		 */
 		void UpdateEditMode(unsigned int targetFBO, int vpWidth, int vpHeight);
+
+		/**
+		 * @brief Steps (optional) and renders the game simulation inside an editor viewport FBO.
+		 * @param targetFBO OpenGL framebuffer object ID.
+		 * @param vpWidth Viewport width in pixels.
+		 * @param vpHeight Viewport height in pixels.
+		 * @param dt Frame delta time in seconds.
+		 * @param stepSimulation True to advance physics, scripts, and camera; false for paused render only.
+		 * @param allowInput True to poll/update InputMap for this frame.
+		 */
+		void UpdatePlayMode(unsigned int targetFBO, int vpWidth, int vpHeight,
+			float dt, bool stepSimulation, bool allowInput);
 
 		/**
 		 * @brief Executes the ConfigureWindow operation.
@@ -55,6 +67,12 @@ namespace Nova
 		 * @param stretchMode Parameter value.
 		 */
 		void ConfigureWindow(int width, int height, int windowMode, bool resizable, int stretchMode);
+
+		/**
+		 * @brief Configures the logical game resolution and stretch mode used in Play-in-Editor
+		 *        without resizing the host editor window.
+		 */
+		void SetGameViewportConfig(int baseWidth, int baseHeight, int stretchMode);
 
 	private:
 		/**

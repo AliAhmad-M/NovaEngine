@@ -1,6 +1,7 @@
 #pragma once
 #include <Core/ECS/ECS.h>
 #include "Inspectables.h"
+#include "ExposedFields.h"
 
 namespace Nova
 {

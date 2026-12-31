@@ -10,7 +10,9 @@
 #include <Editor/Project/ProjectLauncher.h>
 #include <Editor/Project/ProjectSettings.h>
 #include <Editor/Project/ScriptHost.h>
+#include <Editor/Project/ScriptWatcher.h>
 #include <Editor/Panels/AssetBrowserPanel.h>
+#include <Editor/Panels/CodeEditorPanel.h>
 #include <Editor/Panels/HierarchyPanel.h>
 #include <Editor/Panels/InspectorPanel.h>
 #include <Editor/Panels/ScenePanel.h>
@@ -102,6 +104,26 @@ namespace Nova::Editor
         void finishProjectOpen(bool buildSucceeded);
 
         /**
+         * @brief Opens a script file (and its companion .hpp/.cpp if present) in the built-in Code Editor.
+         */
+        void openScriptInCodeEditor(const std::string& path, int line);
+
+        /**
+         * @brief Opens a script file in Visual Studio.
+         */
+        void openExternalScript(const std::string& path, int line);
+
+        /**
+         * @brief Draws the New Script modal dialog.
+         */
+        void drawNewScriptModal();
+
+        /**
+         * @brief Creates a new registered script (.hpp/.cpp) from template and triggers a script build.
+         */
+        bool createNewScript(const std::filesystem::path& targetDir, const std::string& className, std::string& err);
+
+        /**
          * @brief Opens the project's solution file in the system editor.
          * @param project Project whose solution should be opened.
          */
@@ -114,8 +136,14 @@ namespace Nova::Editor
 
         /**
          * @brief Starts a script build for the active project.
+         * @param forceConfigure True to force CMake configure before building.
          */
-        void buildScripts();
+        void buildScripts(bool forceConfigure = false);
+
+        /**
+         * @brief Unloads the old GameScripts DLL, loads the newly built DLL, and restores behavior instances.
+         */
+        void reloadScriptsFromDisk();
 
         /**
          * @brief Creates a default main scene when a project has no scenes.
@@ -129,6 +157,11 @@ namespace Nova::Editor
         void saveEditorSession();
 
         /**
+         * @brief Applies ProjectSettings (input bindings and physics settings) to live runtime systems.
+         */
+        void applyProjectSettingsToRuntime();
+
+        /**
          * @brief Restores the previous editor session for the active project.
          */
         void loadEditorSession();
@@ -139,6 +172,7 @@ namespace Nova::Editor
         bool m_resetLayoutRequested = false;
         bool m_focusAssetBrowserOnce = false;
         bool m_projectOpening = false;
+        bool m_skipNextScriptsReload = false;
         bool m_waitingForStartupLogsClear = false;
         int  m_startupTargetTab = -1;
         int  m_startupWaitFrames = 0;
@@ -154,7 +188,14 @@ namespace Nova::Editor
         bool m_showInspector = true;
         bool m_showConsole = true;
         bool m_showAssetBrowser = true;
+        bool m_showCodeEditor = false;
         bool m_showAbout = false;
+
+        // New Script modal state
+        bool m_openNewScriptModal = false;
+        char m_newScriptName[128] = "NewScript";
+        std::string m_newScriptDir;
+        std::string m_newScriptError;
 
         GLFWwindow* m_nativeWindow = nullptr;
 
@@ -164,6 +205,7 @@ namespace Nova::Editor
         ProjectManager m_projects;
         ProjectSettings m_settings;
         ScriptHost m_scripts;
+        ScriptWatcher m_scriptWatcher;
         std::unique_ptr<ProjectLauncher> m_launcher;
 
         std::unique_ptr<SceneSerializer> m_sceneSerializer;
@@ -179,6 +221,7 @@ namespace Nova::Editor
         std::unique_ptr<InspectorPanel>       m_inspectorPanel;
         std::unique_ptr<ScenePanel>           m_scenePanel;
         std::unique_ptr<ConsolePanel>         m_consolePanel;
+        std::unique_ptr<CodeEditorPanel>      m_codeEditorPanel;
         std::string m_scenesPath;
     };
 }

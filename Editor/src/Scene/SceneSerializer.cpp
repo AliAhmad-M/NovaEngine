@@ -32,6 +32,18 @@ namespace
         Json j = Json::Object();
         j["scriptPath"] = bs.scriptPath;
         j["behaviorName"] = bs.behaviorName;
+
+        Json fields = bs.serializedFields.IsObject() ? bs.serializedFields : Json::Object();
+        if (bs.instance)
+        {
+            JsonFieldWriter writer;
+            bs.instance->ReflectFields(writer);
+            fields = std::move(writer.data);
+        }
+
+        if (fields.IsObject() && !fields.Empty())
+            j["fields"] = std::move(fields);
+
         return j;
     }
 
@@ -178,7 +190,7 @@ SceneSerializer::SceneSerializer()
     s_contentLoader = Services::Fetch<ContentLoader>();
 }
 
-bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& filePath)
+Json SceneSerializer::SerializeToJson(const Scene& scene) const
 {
     Json root = Json::Object();
     root["version"] = 1;
@@ -188,6 +200,9 @@ bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& file
 
     for (const SceneEntity& sceneEntity : scene.GetEntities())
     {
+        if (!s_ecs->EntityExists(sceneEntity.id))
+            continue;
+
         Json entityJson = Json::Object();
         entityJson["id"] = sceneEntity.id;
         entityJson["name"] = sceneEntity.name;
@@ -232,6 +247,12 @@ bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& file
     }
 
     root["entities"] = std::move(entitiesArray);
+    return root;
+}
+
+bool SceneSerializer::Save(const Scene& scene, const std::filesystem::path& filePath)
+{
+    Json root = SerializeToJson(scene);
 
     // Ensure parent directories exist
     std::error_code ec;

@@ -56,6 +56,11 @@ namespace Nova::Editor
         void SetRoot(const std::filesystem::path& root);
 
         /**
+         * @brief Refreshes the currently displayed directory listing.
+         */
+        void Refresh() { refresh(); }
+
+        /**
          * @brief Gets the most recently selected asset path.
          * @return Last selected asset path.
          */

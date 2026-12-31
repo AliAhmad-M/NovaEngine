@@ -37,6 +37,32 @@ namespace Nova
          */
         void OnAllEntitiesRemoved()      override;
 
+        /**
+         * @brief Captures live exposed field values from every active behavior into
+         *        BehaviorScript::serializedFields (used before hot reload).
+         */
+        void CaptureAllFields();
+
+        /**
+         * @brief Destroys every live behavior instance (calling OnDestroy if started)
+         *        without removing the BehaviorScript component. Must be called before
+         *        unloading the GameScripts DLL.
+         */
+        void DestroyAllInstances();
+
+        /**
+         * @brief Instantiates behaviors for all entities with a BehaviorScript component
+         *        that currently have no instance, binding entity/ECS references.
+         */
+        void InstantiateAllBehaviors();
+
+        /**
+         * @brief Instantiates a single entity's behavior if its name is registered.
+         * @param e Entity with a BehaviorScript component.
+         * @return True if an instance is live after the call.
+         */
+        bool InstantiateBehavior(EntityID e);
+
     private:
         ECS* m_ecsRef;
     };

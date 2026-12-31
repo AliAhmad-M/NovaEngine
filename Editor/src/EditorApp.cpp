@@ -108,6 +108,16 @@ bool EditorApp::Init()
         bigIconConfig.PixelSnapH = true;
         io.Fonts->AddFontFromFileTTF(iconFontPath, 64.0f, &bigIconConfig, iconRanges);
     }
+
+    // Monospace font for the built-in Code Editor panel
+    ImFont* codeFont = nullptr;
+    if (std::filesystem::exists("C:/Windows/Fonts/consola.ttf"))
+    {
+        ImFontConfig monoConfig;
+        monoConfig.OversampleH = 2;
+        monoConfig.OversampleV = 2;
+        codeFont = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/consola.ttf", 16.0f, &monoConfig);
+    }
     if (!font)
     {
         Debug::LogError("Failed to load editor font, using default");
@@ -127,7 +137,11 @@ bool EditorApp::Init()
 
     m_scripts.onBeforeUnload = [this]()
         {
-            // TO DO: iterate every entity with a BehaviorScript and drop the instance
+            if (ECS* ecs = Services::Fetch<ECS>())
+            {
+                if (auto scriptSys = ecs->GetSystem<ScriptSystem>())
+                    scriptSys->DestroyAllInstances();
+            }
         };
 
     // Load panels
@@ -138,6 +152,16 @@ bool EditorApp::Init()
     m_inputMapPanel = std::make_unique<InputMapPanel>(&m_ctx);
     m_projectSettingsPanel = std::make_unique<ProjectSettingsPanel>(&m_ctx);
     m_consolePanel = std::make_unique<ConsolePanel>(&m_ctx);
+    m_codeEditorPanel = std::make_unique<CodeEditorPanel>(&m_ctx);
+    if (codeFont)
+        m_codeEditorPanel->SetCodeFont(codeFont);
+
+    m_codeEditorPanel->onFileSaved = [this](const std::filesystem::path& savedPath)
+        {
+            m_scriptWatcher.NotifyInternalSave(savedPath);
+            if (m_scenePanel)
+                m_scenePanel->RequestScriptBuild(false);
+        };
 
     // Initialize scene serializer
     m_sceneSerializer = std::make_unique<SceneSerializer>();
@@ -146,6 +170,49 @@ bool EditorApp::Init()
     m_ctx.scenePanelRef = m_scenePanel.get();
 
     m_ctx.onSaveScene = [this]() { saveActiveScene(); };
+    m_ctx.onOpenScript = [this](const std::string& path, int line)
+        {
+            openScriptInCodeEditor(path, line);
+        };
+    m_ctx.onOpenExternalScript = [this](const std::string& path, int line)
+        {
+            openExternalScript(path, line);
+        };
+    m_ctx.onRequestNewScript = [this](const std::string& targetDir)
+        {
+            if (!m_projects.HasProject()) return;
+            m_newScriptDir = targetDir.empty() ? m_projects.Current().scripts.string() : targetDir;
+            std::snprintf(m_newScriptName, sizeof(m_newScriptName), "%s", "NewScript");
+            m_newScriptError.clear();
+            m_openNewScriptModal = true;
+        };
+    m_ctx.onRebuildScripts = [this](bool forceConfigure) { buildScripts(forceConfigure); };
+    m_ctx.onBuildStandaloneGame = [this](bool launchAfter)
+        {
+            if (m_scenePanel)
+                m_scenePanel->BuildStandaloneGame(launchAfter);
+        };
+
+    m_scenePanel->onBeforeEnterPlay = [this]()
+        {
+            applyProjectSettingsToRuntime();
+        };
+
+    m_scenePanel->onScriptsBuildFinished = [this](bool succeeded)
+        {
+            if (m_skipNextScriptsReload)
+            {
+                m_skipNextScriptsReload = false;
+                return;
+            }
+            if (!succeeded || !m_projects.HasProject())
+            {
+                if (!succeeded)
+                    Debug::LogWarn("[Scripts] Compile failed; keeping previous GameScripts DLL loaded.");
+                return;
+            }
+            reloadScriptsFromDisk();
+        };
 
     return true;
 }
@@ -155,6 +222,16 @@ void EditorApp::Run()
     while (m_running && !glfwWindowShouldClose(m_nativeWindow))
     {
         glfwPollEvents();
+
+        // Disable ImGui keyboard navigation during active Play Mode so Arrow keys,
+        // Space, Enter, and Tab go exclusively to the game instead of navigating editor UI.
+        {
+            ImGuiIO& preIo = ImGui::GetIO();
+            if (m_ctx.playMode == PlayMode::Playing)
+                preIo.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+            else
+                preIo.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        }
 
         beginFrame();
         m_scenePanel->PollBuild();
@@ -179,8 +256,8 @@ void EditorApp::Run()
 
         ImGuiIO& io = ImGui::GetIO();
 
-        // Undo / Redo
-        if (io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive())
+        // Undo / Redo (disabled during Play Mode so runtime edits don't corrupt Edit undo stack)
+        if (!m_ctx.IsPlaying() && io.KeyCtrl && !io.WantTextInput && !ImGui::IsAnyItemActive())
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Z) && !io.KeyShift && m_ctx.history.CanUndo())
             {
@@ -195,6 +272,22 @@ void EditorApp::Run()
             }
         }
 
+        // Play-in-Editor hotkeys: F5 Play / Shift+F5 Stop, F6 Pause/Resume, F10 Step
+        if (!io.WantTextInput && m_scenePanel && m_scenePanel->HasOpenScenes())
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+            {
+                if (io.KeyShift || m_ctx.IsPlaying())
+                    m_scenePanel->Stop();
+                else
+                    m_scenePanel->Play();
+            }
+            if (m_ctx.IsPlaying() && ImGui::IsKeyPressed(ImGuiKey_F6, false))
+                m_scenePanel->TogglePause();
+            if (m_ctx.IsPlaying() && ImGui::IsKeyPressed(ImGuiKey_F10, false))
+                m_scenePanel->StepFrame();
+        }
+
         // Entity shortcuts only act when the Hierarchy or Scene window has focus
         auto focusedIn = [](const char* name)
             {
@@ -202,7 +295,7 @@ void EditorApp::Run()
                 return w && w->RootWindow && std::strcmp(w->RootWindow->Name, name) == 0;
             };
 
-        if ((focusedIn(NOVA_WIN_HIERARCHY) || focusedIn(NOVA_WIN_SCENE)) &&
+        if (!m_ctx.IsPlaying() && (focusedIn(NOVA_WIN_HIERARCHY) || focusedIn(NOVA_WIN_SCENE)) &&
             !io.WantTextInput && !ImGui::IsAnyItemActive() && m_hierarchyPanel)
         {
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) m_hierarchyPanel->CopySelected();
@@ -215,19 +308,19 @@ void EditorApp::Run()
 
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B)) buildScripts();
 
-        // Save scene
-        if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S))
+        // Save scene (only in Edit mode and when not typing in a code/text widget)
+        if (!m_ctx.IsPlaying() && !io.WantTextInput && io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S))
         {
             if (m_scenePanel && m_scenePanel->HasOpenScenes())
                 saveActiveScene();
         }
 
         // New scene
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N))
+        if (!m_ctx.IsPlaying() && !io.WantTextInput && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N))
             m_scenePanel->NewScene();
 
         // Open scene
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O))
+        if (!m_ctx.IsPlaying() && !io.WantTextInput && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O))
         {
             std::string path = OpenNativeFileDialog("Open Scene", "Nova Scene (*.nvsn)", "*.nvsn;*.jso", m_scenesPath);
             if (!path.empty())
@@ -252,6 +345,26 @@ void EditorApp::Run()
         if (m_showInspector)    m_inspectorPanel->Draw();
         if (m_showAssetBrowser) m_assetBrowserPanel->Draw();
         if (m_scenePanel)       m_scenePanel->Draw();
+        if (m_showCodeEditor && m_codeEditorPanel) m_codeEditorPanel->Draw(&m_showCodeEditor);
+        drawNewScriptModal();
+
+        // Poll scripts folder for external edits (Visual Studio / filesystem changes)
+        {
+            const auto watch = m_scriptWatcher.Poll(glfwGetTime());
+            if (!watch.modified.empty() || watch.structureChanged)
+            {
+                bool anyConflict = false;
+                for (const auto& changedPath : watch.modified)
+                {
+                    if (m_codeEditorPanel && m_codeEditorPanel->OnExternalFileChanged(changedPath))
+                        anyConflict = true;
+                }
+                if (watch.structureChanged && m_assetBrowserPanel)
+                    m_assetBrowserPanel->Refresh();
+                if (!anyConflict && m_scenePanel)
+                    m_scenePanel->RequestScriptBuild(watch.structureChanged);
+            }
+        }
 
         if (m_waitingForStartupLogsClear)
         {
@@ -287,22 +400,47 @@ void EditorApp::Run()
                 m_scenePanel->OpenSceneTab(path);
             });
 
-        // Render scene into FBO
+        double currentTime = glfwGetTime();
+        float dt = (float)(currentTime - m_lastFrameTime);
+        m_lastFrameTime = currentTime;
+        if (dt <= 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
+
+        // Render scene into FBO (Edit Mode vs Play-in-Editor Mode)
         if (m_scenePanel && m_scenePanel->HasOpenScenes())
         {
             int vpW = m_scenePanel->GetSceneViewportWidth();
             int vpH = m_scenePanel->GetSceneViewportHeight();
             if (vpW > 0 && vpH > 0)
             {
-                Services::Register<Camera2D>(&m_scenePanel->GetEditorCamera());
-                m_runtime.UpdateEditMode(m_scenePanel->GetSceneFBOId(), vpW, vpH);
+                if (m_ctx.playMode == PlayMode::Edit)
+                {
+                    Services::Register<Camera2D>(&m_scenePanel->GetEditorCamera());
+                    m_runtime.UpdateEditMode(m_scenePanel->GetSceneFBOId(), vpW, vpH);
+                }
+                else if (m_ctx.playMode == PlayMode::Playing)
+                {
+                    if (m_settings.IsLoaded())
+                    {
+                        const auto& w = m_settings.Window();
+                        m_runtime.SetGameViewportConfig(w.width, w.height, w.stretchMode);
+                    }
+                    const bool allowInput = !io.WantTextInput && !ImGui::IsAnyItemActive();
+                    m_runtime.UpdatePlayMode(m_scenePanel->GetSceneFBOId(), vpW, vpH, dt, true, allowInput);
+                }
+                else // PlayMode::Paused
+                {
+                    if (m_settings.IsLoaded())
+                    {
+                        const auto& w = m_settings.Window();
+                        m_runtime.SetGameViewportConfig(w.width, w.height, w.stretchMode);
+                    }
+                    const bool step = m_scenePanel->ConsumeStepRequest();
+                    const float stepDt = step ? (1.0f / 60.0f) : 0.0f;
+                    const bool allowInput = step && !io.WantTextInput && !ImGui::IsAnyItemActive();
+                    m_runtime.UpdatePlayMode(m_scenePanel->GetSceneFBOId(), vpW, vpH, stepDt, step, allowInput);
+                }
             }
         }
-
-        double currentTime = glfwGetTime();
-        float dt = (float)(currentTime - m_lastFrameTime);
-        m_lastFrameTime = currentTime;
-        if (dt > 0.1f) dt = 1.0f / 60.0f;
 
         endFrame();
     }
@@ -310,9 +448,15 @@ void EditorApp::Run()
 
 void EditorApp::Shutdown()
 {
+    if (m_ctx.IsPlaying() && m_scenePanel)
+        m_scenePanel->Stop();
+
     // Save editor session before shutting down
     if (m_projects.HasProject())
         saveEditorSession();
+
+    // Unload GameScripts DLL before closing ECS/Runtime so no destructors run after FreeLibrary
+    m_scripts.Unload();
 
     m_runtime.Close();
     ImGui_ImplOpenGL3_Shutdown();
@@ -439,6 +583,7 @@ void EditorApp::buildLayout()
         // Assign panels. Bottom tab order: Asset Browser, Build Output, Console
         ImGui::DockBuilderDockWindow(NOVA_WIN_HIERARCHY, dockLeft);
         ImGui::DockBuilderDockWindow(NOVA_WIN_SCENE, dockCenter);
+        ImGui::DockBuilderDockWindow(NOVA_WIN_CODE_EDITOR, dockCenter);
         ImGui::DockBuilderDockWindow(NOVA_WIN_INSPECTOR, dockRight);
         ImGui::DockBuilderDockWindow(NOVA_WIN_ASSETS, dockBottom);
         ImGui::DockBuilderDockWindow(NOVA_WIN_BUILD_OUTPUT, dockBottom);
@@ -479,6 +624,12 @@ void EditorApp::drawMenuBar()
 
         if (ImGui::MenuItem(ICON_FA_FILE "  New Scene", "Ctrl+N"))
             m_scenePanel->NewScene();
+
+        if (ImGui::MenuItem(ICON_FA_FILE_CODE "  New Script..."))
+        {
+            if (m_ctx.onRequestNewScript)
+                m_ctx.onRequestNewScript("");
+        }
 
         // Guard save operations
         bool hasScene = m_scenePanel && m_scenePanel->HasOpenScenes();
@@ -547,6 +698,16 @@ void EditorApp::drawMenuBar()
         if (ImGui::MenuItem(ICON_FA_DISPLAY "  Resolution"))
             m_showResolutionSettings = true;
 
+        ImGui::Separator();
+
+        const bool building = m_scenePanel && m_scenePanel->IsBuilding();
+        if (ImGui::MenuItem(ICON_FA_CODE "  Compile Scripts", "Ctrl+B", false, !building))
+            buildScripts(false);
+        if (ImGui::MenuItem(ICON_FA_HAMMER "  Build Standalone (Game.exe)", nullptr, false, !building))
+            if (m_scenePanel) m_scenePanel->BuildStandaloneGame(false);
+        if (ImGui::MenuItem(ICON_FA_ROCKET "  Build & Run Standalone", nullptr, false, !building))
+            if (m_scenePanel) m_scenePanel->BuildStandaloneGame(true);
+
         ImGui::EndMenu();
     }
 
@@ -561,6 +722,8 @@ void EditorApp::drawMenuBar()
             m_showConsole = !m_showConsole;
         if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Asset Browser", nullptr, m_showAssetBrowser))
             m_showAssetBrowser = !m_showAssetBrowser;
+        if (ImGui::MenuItem(ICON_FA_CODE "  Code Editor", nullptr, m_showCodeEditor))
+            m_showCodeEditor = !m_showCodeEditor;
         if (ImGui::MenuItem(ICON_FA_TABLE_COLUMNS "  Reset Layout"))
         {
             m_resetLayoutRequested = true;
@@ -658,15 +821,11 @@ void EditorApp::openProject(const std::string& dir)
     if (!m_projects.Open(dir, err)) { m_launcher->SetError(err); return; }
 
     m_projectOpening = true;
-    if (!m_scenePanel->BuildOnly([this](bool succeeded)
+    m_skipNextScriptsReload = true;
+    m_scenePanel->BuildScriptsNow([this](bool succeeded)
         {
             finishProjectOpen(succeeded);
-        }))
-    {
-        m_projectOpening = false;
-        m_projects.Close();
-        m_launcher->SetError("Could not start the project build.");
-    }
+        }, true);
 }
 
 void EditorApp::finishProjectOpen(bool buildSucceeded)
@@ -678,7 +837,19 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
     }
 
     const ProjectInfo p = m_projects.Current();
-    openProjectSolution(p);
+
+    // Load GameScripts DLL BEFORE opening scene tabs so BehaviorRegistry is populated during scene load
+    if (buildSucceeded)
+    {
+        if (!m_scripts.Load(p))
+            Debug::LogWarn("Project built, but GameScripts.dll could not be loaded");
+        m_focusAssetBrowserOnce = true;
+    }
+    else
+    {
+        Debug::LogWarn("Project opened with build errors; see Build Output");
+        m_scenePanel->FocusBuildOutputOnce();
+    }
 
     m_settings.Load(p.root);
     m_inputMapPanel->Reload();
@@ -690,6 +861,7 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
     m_ctx.selectedEntity = -1;
 
     m_assetBrowserPanel->SetRoot(p.root);
+    m_scriptWatcher.SetRoot(p.scripts);
 
     // Try to restore the previous editor session
     loadEditorSession();
@@ -725,18 +897,6 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
         }
     }
 
-    if (buildSucceeded)
-    {
-        if (!m_scripts.Load(p))
-            Debug::LogWarn("Project built, but GameScripts.dll could not be loaded");
-        m_focusAssetBrowserOnce = true;
-    }
-    else
-    {
-        Debug::LogWarn("Project opened with build errors; see Build Output");
-        m_scenePanel->FocusBuildOutputOnce();
-    }
-
     if (m_consolePanel)
         m_consolePanel->SetSuppressLogs(true);
     m_waitingForStartupLogsClear = true;
@@ -744,6 +904,329 @@ void EditorApp::finishProjectOpen(bool buildSucceeded)
     m_startupWaitFrames = 0;
 
     m_projectOpening = false;
+}
+
+void EditorApp::openScriptInCodeEditor(const std::string& path, int line)
+{
+    if (!m_codeEditorPanel || path.empty())
+        return;
+
+    m_showCodeEditor = true;
+
+    std::error_code ec;
+    const std::filesystem::path target(path);
+    std::string ext = target.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    std::filesystem::path headerPath;
+    std::filesystem::path sourcePath;
+
+    if (ext == ".hpp" || ext == ".h")
+    {
+        headerPath = target;
+        std::filesystem::path candidate = target;
+        candidate.replace_extension(".cpp");
+        if (std::filesystem::exists(candidate, ec))
+            sourcePath = candidate;
+    }
+    else if (ext == ".cpp" || ext == ".cc" || ext == ".cxx")
+    {
+        sourcePath = target;
+        std::filesystem::path hppCandidate = target;
+        hppCandidate.replace_extension(".hpp");
+        std::filesystem::path hCandidate = target;
+        hCandidate.replace_extension(".h");
+        if (std::filesystem::exists(hppCandidate, ec))
+            headerPath = hppCandidate;
+        else if (std::filesystem::exists(hCandidate, ec))
+            headerPath = hCandidate;
+    }
+
+    if (!headerPath.empty() && !sourcePath.empty())
+    {
+        const bool targetIsSource = (ext == ".cpp" || ext == ".cc" || ext == ".cxx");
+        m_codeEditorPanel->OpenFile(headerPath, targetIsSource ? 0 : line);
+        m_codeEditorPanel->OpenFile(sourcePath, targetIsSource ? line : 0);
+        if (!targetIsSource)
+            m_codeEditorPanel->OpenFile(headerPath, line);
+    }
+    else
+    {
+        m_codeEditorPanel->OpenFile(target, line);
+    }
+}
+
+void EditorApp::openExternalScript(const std::string& path, int line)
+{
+    (void)line;
+    if (!m_projects.HasProject() || path.empty())
+        return;
+
+    const ProjectInfo& project = m_projects.Current();
+    const std::filesystem::path absFile = std::filesystem::absolute(path);
+    const std::filesystem::path absRoot = std::filesystem::absolute(project.root);
+
+    // Locate Visual Studio's devenv.exe (PATH first, then vswhere)
+    auto findDevenv = []() -> std::wstring
+    {
+        static std::wstring s_cached;
+        if (!s_cached.empty() && std::filesystem::exists(s_cached))
+            return s_cached;
+
+        wchar_t foundBuf[MAX_PATH] = {};
+        if (SearchPathW(nullptr, L"devenv.exe", nullptr, MAX_PATH, foundBuf, nullptr) > 0)
+        {
+            s_cached = foundBuf;
+            return s_cached;
+        }
+
+        wchar_t pf86[MAX_PATH] = {};
+        const DWORD len = GetEnvironmentVariableW(L"ProgramFiles(x86)", pf86, MAX_PATH);
+        if (len > 0 && len < MAX_PATH)
+        {
+            const std::filesystem::path vswhere =
+                std::filesystem::path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
+            if (std::filesystem::exists(vswhere))
+            {
+                SECURITY_ATTRIBUTES sa{};
+                sa.nLength = sizeof(sa);
+                sa.bInheritHandle = TRUE;
+
+                HANDLE readPipe = nullptr;
+                HANDLE writePipe = nullptr;
+                if (CreatePipe(&readPipe, &writePipe, &sa, 0))
+                {
+                    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+                    STARTUPINFOW si{};
+                    si.cb = sizeof(si);
+                    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+                    si.hStdOutput = writePipe;
+                    si.hStdError = writePipe;
+                    si.wShowWindow = SW_HIDE;
+
+                    PROCESS_INFORMATION pi{};
+                    std::wstring cmd = L"\"" + vswhere.wstring() +
+                        L"\" -latest -products * -property productPath";
+                    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+                    {
+                        CloseHandle(writePipe);
+                        writePipe = nullptr;
+
+                        std::string out;
+                        char buf[512];
+                        DWORD bytesRead = 0;
+                        while (ReadFile(readPipe, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0)
+                            out.append(buf, bytesRead);
+
+                        WaitForSingleObject(pi.hProcess, 3000);
+                        CloseHandle(pi.hProcess);
+                        CloseHandle(pi.hThread);
+
+                        while (!out.empty() && (out.back() == '\r' || out.back() == '\n' || out.back() == ' '))
+                            out.pop_back();
+                        if (!out.empty())
+                        {
+                            std::filesystem::path p(out);
+                            if (std::filesystem::exists(p))
+                                s_cached = p.wstring();
+                        }
+                    }
+
+                    if (writePipe) CloseHandle(writePipe);
+                    CloseHandle(readPipe);
+                }
+            }
+        }
+        return s_cached;
+    };
+
+    const std::wstring devenv = findDevenv();
+    if (!devenv.empty())
+    {
+        std::wstring args = L"/Edit \"" + absFile.wstring() + L"\"";
+        const INT_PTR res = reinterpret_cast<INT_PTR>(ShellExecuteW(
+            nullptr, L"open", devenv.c_str(), args.c_str(),
+            absRoot.wstring().c_str(), SW_SHOWNORMAL));
+        if (res > 32)
+            return;
+    }
+
+    // Fallback: open the generated Visual Studio solution if devenv wasn't found directly
+    std::filesystem::path sln = project.build / (project.name + ".slnx");
+    if (!std::filesystem::exists(sln))
+        sln = project.build / (project.name + ".sln");
+
+    if (std::filesystem::exists(sln))
+    {
+        const INT_PTR slnRes = reinterpret_cast<INT_PTR>(ShellExecuteW(
+            nullptr, L"open", std::filesystem::absolute(sln).wstring().c_str(),
+            nullptr, absRoot.wstring().c_str(), SW_SHOWNORMAL));
+        if (slnRes > 32)
+            return;
+    }
+
+    Debug::LogWarn("[Scripts] Could not launch Visual Studio for '%s'", absFile.string().c_str());
+}
+
+bool EditorApp::createNewScript(const std::filesystem::path& targetDir, const std::string& className, std::string& err)
+{
+    if (className.empty())
+    {
+        err = "Class name cannot be empty.";
+        return false;
+    }
+
+    auto validStart = [](unsigned char c) { return std::isalpha(c) || c == '_'; };
+    auto validChar  = [](unsigned char c) { return std::isalnum(c) || c == '_'; };
+    if (!validStart(static_cast<unsigned char>(className[0])))
+    {
+        err = "Class name must start with a letter or '_'.";
+        return false;
+    }
+    for (unsigned char c : className)
+    {
+        if (!validChar(c))
+        {
+            err = "Class name may only contain letters, digits, and '_'.";
+            return false;
+        }
+    }
+
+    std::error_code ec;
+    std::filesystem::path dir = targetDir;
+    if (dir.empty() && m_projects.HasProject())
+        dir = m_projects.Current().scripts;
+
+    // Ensure scripts live inside the project's scripts/ tree so CMake compiles them into GameScripts DLL
+    if (m_projects.HasProject() && !isPathWithin(m_projects.Current().scripts, dir))
+        dir = m_projects.Current().scripts;
+
+    std::filesystem::create_directories(dir, ec);
+    if (ec)
+    {
+        err = "Could not create directory: " + ec.message();
+        return false;
+    }
+
+    const std::filesystem::path hppPath = dir / (className + ".hpp");
+    const std::filesystem::path cppPath = dir / (className + ".cpp");
+
+    if (std::filesystem::exists(hppPath, ec) || std::filesystem::exists(cppPath, ec))
+    {
+        err = "A script named '" + className + "' already exists in this folder.";
+        return false;
+    }
+
+    {
+        std::ofstream hpp(hppPath, std::ios::binary);
+        if (!hpp) { err = "Failed to write " + hppPath.string(); return false; }
+        hpp << "#pragma once\n"
+            << "#include <Core/Behavior/Behavior.h>\n"
+            << "#include <Core/Components/Transform2D.h>\n"
+            << "#include <Core/Debug.h>\n\n"
+            << "class " << className << " : public Nova::Behavior\n"
+            << "{\n"
+            << "public:\n"
+            << "    float speed = 100.0f;\n"
+            << "    bool active = true;\n\n"
+            << "    const char* GetName() const override { return \"" << className << "\"; }\n\n"
+            << "    NOVA_FIELDS(\n"
+            << "        NOVA_FIELD(speed),\n"
+            << "        NOVA_FIELD(active)\n"
+            << "    )\n\n"
+            << "    void OnStart() override\n"
+            << "    {\n"
+            << "    }\n\n"
+            << "    void OnUpdate(float dt) override\n"
+            << "    {\n"
+            << "        if (!active) return;\n"
+            << "    }\n\n"
+            << "    void OnDestroy() override\n"
+            << "    {\n"
+            << "    }\n"
+            << "};\n";
+    }
+
+    {
+        std::ofstream cpp(cppPath, std::ios::binary);
+        if (!cpp) { err = "Failed to write " + cppPath.string(); return false; }
+        cpp << "#include \"" << className << ".hpp\"\n"
+            << "#include <Core/Behavior/BehaviorRegistry.h>\n\n"
+            << "REGISTER_BEHAVIOR(" << className << ")\n";
+    }
+
+    m_scriptWatcher.NotifyInternalSave(hppPath);
+    m_scriptWatcher.NotifyInternalSave(cppPath);
+    if (m_assetBrowserPanel)
+        m_assetBrowserPanel->Refresh();
+
+    // Reconfigure + compile GameScripts DLL so the new script is added to the build and registered immediately
+    if (m_scenePanel)
+        m_scenePanel->RequestScriptBuild(true);
+
+    openScriptInCodeEditor(hppPath.string(), 1);
+
+    Debug::LogInfo("[Scripts] Created script '%s' in %s", className.c_str(), dir.string().c_str());
+    return true;
+}
+
+void EditorApp::drawNewScriptModal()
+{
+    if (m_openNewScriptModal)
+    {
+        ImGui::OpenPopup("New Script##NovaNewScript");
+        m_openNewScriptModal = false;
+    }
+
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("New Script##NovaNewScript", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    ImGui::Text("Create a new C++ Behavior script (registered automatically):");
+    ImGui::Spacing();
+
+    ImGui::SetNextItemWidth(320.0f);
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    const bool enterPressed = ImGui::InputTextWithHint("##scriptClassName", "ClassName (e.g. PlayerController)",
+        m_newScriptName, sizeof(m_newScriptName), ImGuiInputTextFlags_EnterReturnsTrue);
+
+    ImGui::TextDisabled("Folder: %s", m_newScriptDir.c_str());
+
+    if (!m_newScriptError.empty())
+    {
+        ImGui::Spacing();
+        ImGui::TextColored(Theme::ErrorColor(), "%s", m_newScriptError.c_str());
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    if (ImGui::Button("Create", ImVec2(110, 0)) || enterPressed)
+    {
+        std::string err;
+        if (createNewScript(m_newScriptDir, m_newScriptName, err))
+        {
+            m_newScriptError.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        else
+        {
+            m_newScriptError = err;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(110, 0)))
+    {
+        m_newScriptError.clear();
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::EndPopup();
 }
 
 void EditorApp::openProjectSolution(const ProjectInfo& project)
@@ -773,6 +1256,9 @@ void EditorApp::closeProject()
         return;
     }
 
+    if (m_ctx.IsPlaying() && m_scenePanel)
+        m_scenePanel->Stop();
+
     if (m_projects.HasProject())
         saveEditorSession();
 
@@ -780,6 +1266,11 @@ void EditorApp::closeProject()
 
     if (m_scenePanel)
         m_scenePanel->CloseAllScenes();
+
+    if (m_codeEditorPanel)
+        m_codeEditorPanel->CloseAll();
+    m_scriptWatcher.Clear();
+    m_ctx.diagnostics.clear();
 
     m_scripts.Unload();
     m_projects.Close();
@@ -793,20 +1284,76 @@ void EditorApp::closeProject()
         m_consolePanel->SetSuppressLogs(true);
 }
 
-void EditorApp::buildScripts()
+void EditorApp::buildScripts(bool forceConfigure)
 {
-    Debug::LogInfo("[Scripts] Building...");
-    m_scenePanel->BuildScriptsNow([this](bool succeeded)
-        {
-            if (!succeeded || !m_projects.HasProject())
-                return;
+    if (!m_projects.HasProject() || !m_scenePanel)
+        return;
 
-            m_scripts.Unload();
-            if (m_scripts.Load(m_projects.Current()))
-                Debug::LogInfo("[Scripts] Reloaded");
-            else
-                Debug::LogError("[Scripts] Built, but failed to load the DLL");
-        });
+    Debug::LogInfo("[Scripts] Building GameScripts DLL...");
+    m_scenePanel->BuildScriptsNow(nullptr, forceConfigure);
+}
+
+void EditorApp::reloadScriptsFromDisk()
+{
+    if (!m_projects.HasProject())
+        return;
+
+    ECS* ecs = Services::Fetch<ECS>();
+    auto scriptSys = ecs ? ecs->GetSystem<ScriptSystem>() : nullptr;
+
+    // 1. Capture live exposed field values from all active behaviors BEFORE unloading old DLL
+    if (scriptSys)
+        scriptSys->CaptureAllFields();
+
+    // 2. Unload old DLL (destroys behavior instances via onBeforeUnload, unregisters factories, FreeLibrary)
+    m_scripts.Unload();
+
+    // 3. Load newly compiled GameScripts DLL and re-instantiate behaviors with preserved exposed fields
+    if (m_scripts.Load(m_projects.Current()))
+    {
+        if (scriptSys)
+            scriptSys->InstantiateAllBehaviors();
+
+        Debug::LogInfo("[Hot Reload] Scripts reloaded%s (%zu registered behavior%s).",
+            m_ctx.IsPlaying() ? " while playing" : "",
+            m_scripts.GetRegisteredBehaviors().size(),
+            m_scripts.GetRegisteredBehaviors().size() == 1 ? "" : "s");
+    }
+    else
+    {
+        Debug::LogError("[Hot Reload] Built, but failed to load GameScripts DLL.");
+    }
+}
+
+void EditorApp::applyProjectSettingsToRuntime()
+{
+    if (m_settings.IsLoaded())
+    {
+        const auto& w = m_settings.Window();
+        m_runtime.SetGameViewportConfig(w.width, w.height, w.stretchMode);
+    }
+
+    if (InputMap* input = Services::Fetch<InputMap>())
+    {
+        input->ClearBindings();
+        for (const auto& binding : m_settings.Input())
+        {
+            if (!binding.action.empty() && binding.key >= 0)
+                input->Bind(binding.action, binding.key);
+        }
+    }
+
+    if (ECS* ecs = Services::Fetch<ECS>())
+    {
+        if (auto phys = ecs->GetSystem<RigidBodySystem2D>())
+        {
+            const auto& p = m_settings.Physics();
+            phys->SetGravity(Vector2(p.gravityX, p.gravityY));
+            phys->SetSubStepCount(p.subStepCount);
+            phys->SetEnableSleeping(p.enableSleeping);
+            phys->SetEnableContinuous(p.enableContinuous);
+        }
+    }
 }
 
 void EditorApp::createDefaultMainScene(

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Editor/Scene/Scene.h>
+#include <Core/Utilities/Json.h>
 #include <string>
 #include <filesystem>
 
@@ -8,7 +9,7 @@ namespace Nova::Editor
 {
 
     /**
-     * @brief Saves a Scene to a json file on the disk
+     * @brief Saves a Scene to a json file on disk or serializes it to in-memory JSON.
      */
     class SceneSerializer
     {
@@ -17,6 +18,11 @@ namespace Nova::Editor
          * @brief Construct a serializer bound to the engine's service locator.
          */
         explicit SceneSerializer();
+
+        /**
+         * @brief Serializes a scene and all its ECS components into an in-memory Json object.
+         */
+        Json SerializeToJson(const Scene& scene) const;
 
         /**
          * @brief Save a scene to disk as JSON

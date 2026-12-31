@@ -2,8 +2,10 @@
 #include <Runtime/Scene/SceneLoader.h>
 #include <Core/Debug.h>
 #include <unordered_map>
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Nova 
 {
@@ -46,9 +48,26 @@ namespace Nova
          */
         SceneLoader* GetLoader() { return &m_loader; }
 
+        /**
+         * @brief Sets the current scene path (e.g., when entering Play-in-Editor).
+         */
+        void SetCurrentScenePath(const std::string& path) { m_currentScenePath = path; }
+
+        /**
+         * @brief Gets the current scene path.
+         */
+        const std::string& GetCurrentScenePath() const { return m_currentScenePath; }
+
+        /**
+         * @brief Registers a callback invoked whenever ChangeScene finishes loading a new scene.
+         */
+        using SceneChangedCallback = std::function<void(const std::string& path, const std::vector<LoadedEntity>& loaded)>;
+        void SetOnSceneChanged(SceneChangedCallback cb) { m_onSceneChanged = std::move(cb); }
+
     private:
         SceneLoader m_loader;
         std::string m_currentScenePath;
         std::string m_pendingScene;
+        SceneChangedCallback m_onSceneChanged;
     };
 }

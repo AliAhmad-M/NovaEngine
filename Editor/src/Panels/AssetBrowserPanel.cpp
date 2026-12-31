@@ -346,6 +346,13 @@ void AssetBrowserPanel::drawToolbar()
     if (ImGui::Button(ICON_FA_FILE_CIRCLE_PLUS "  New Scene"))
         m_showNewSceneModal = true;
 
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_FILE_CODE "  New Script"))
+    {
+        if (m_ctxRef && m_ctxRef->onRequestNewScript)
+            m_ctxRef->onRequestNewScript(m_currentPath.string());
+    }
+
     // Viewing controls, right-aligned
     const float filterW = 220.0f;
     const float sizeW = 110.0f;
@@ -627,6 +634,10 @@ void AssetBrowserPanel::drawContentGrid()
                 {
                     m_ctxRef->scenePanelRef->OpenSceneTab(entry.path);
                 }
+                else if (entry.type == AssetType::Script && m_ctxRef && m_ctxRef->onOpenScript)
+                {
+                    m_ctxRef->onOpenScript(entry.path, 1);
+                }
             }
         }
 
@@ -650,6 +661,19 @@ void AssetBrowserPanel::drawContentGrid()
                 {
                     if (m_ctxRef && m_ctxRef->scenePanelRef)
                         m_ctxRef->scenePanelRef->OpenSceneTab(entry.path);
+                }
+                if (entry.type == AssetType::Script)
+                {
+                    if (ImGui::MenuItem(ICON_FA_CODE "  Open in Code Editor"))
+                    {
+                        if (m_ctxRef && m_ctxRef->onOpenScript)
+                            m_ctxRef->onOpenScript(entry.path, 1);
+                    }
+                    if (ImGui::MenuItem(ICON_FA_UP_RIGHT_FROM_SQUARE "  Open in Visual Studio"))
+                    {
+                        if (m_ctxRef && m_ctxRef->onOpenExternalScript)
+                            m_ctxRef->onOpenExternalScript(entry.path, 1);
+                    }
                 }
             }
 
@@ -714,6 +738,11 @@ void AssetBrowserPanel::drawContentGrid()
     {
         if (ImGui::MenuItem(ICON_FA_FOLDER_PLUS "  New Folder")) m_showNewFolderModal = true;
         if (ImGui::MenuItem(ICON_FA_FILE_CIRCLE_PLUS "  New Scene"))  m_showNewSceneModal = true;
+        if (ImGui::MenuItem(ICON_FA_FILE_CODE "  New Script"))
+        {
+            if (m_ctxRef && m_ctxRef->onRequestNewScript)
+                m_ctxRef->onRequestNewScript(m_currentPath.string());
+        }
         if (ImGui::MenuItem(ICON_FA_FILE_IMPORT "  Import Asset...")) importAsset();
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Show in Explorer"))

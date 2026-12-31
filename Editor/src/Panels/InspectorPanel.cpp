@@ -4,6 +4,8 @@
 #include <Editor/EditorIcons.h>
 #include <Core/ECS/ECS.h>
 #include <Core/Behavior/BehaviorRegistry.h>
+#include <Core/Systems/ScriptSystem.h>
+#include <Runtime/Systems/TransformSystem2D.h>
 #include <Core/Services.h>
 #include <Graphics/Texture.h>
 #include <Editor/Inspector/EditorFields.h>
@@ -18,7 +20,9 @@
 #include <sstream>
 #include <fstream>
 #include <vector>
+#include <unordered_map>
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <memory>
 #include <functional>
@@ -32,17 +36,28 @@ static EntityID s_entity{};
 static Scene* s_scene = nullptr;
 static std::function<void()> s_before;
 
+static bool s_multiChanged = false;
+static Scene* s_multiScene = nullptr;
+static std::vector<EntityID> s_multiIds;
+static std::vector<std::pair<EntityID, Transform2D>> s_multiBefore;
+
+static void applyTransformBatch(ECS* ecs, const std::vector<std::pair<EntityID, Transform2D>>& batch)
+{
+    if (!ecs) return;
+    for (const auto& [id, tr] : batch)
+    {
+        if (!ecs->EntityExists(id)) continue;
+        if (Transform2D* t = ecs->GetComponent<Transform2D>(id))
+            *t = tr;
+    }
+    if (auto ts = ecs->GetSystem<TransformSystem2D>())
+        ts->Update();
+}
+
 InspectorPanel::InspectorPanel(Context* ctx) : m_ctxRef(ctx)
 {
     m_ecsRef = Services::Fetch<ECS>();
     m_contentLoaderRef = Services::Fetch<ContentLoader>();
-
-    m_iconTransform  = m_contentLoaderRef->LoadTexture("assets/icons/move.png");
-    m_iconSprite     = m_contentLoaderRef->LoadTexture("assets/icons/image.png");
-    m_iconCamera     = m_contentLoaderRef->LoadTexture("assets/icons/icon_camera.png");
-    m_iconRigidbody  = m_contentLoaderRef->LoadTexture("assets/icons/atom.png");
-    m_iconTilemap    = m_contentLoaderRef->LoadTexture("assets/icons/grid.png");
-    m_iconScript     = m_contentLoaderRef->LoadTexture("assets/icons/script.png");
 }
 
 static void PropLabel(const char* label)
@@ -63,7 +78,8 @@ static void FieldReadOnly(const char* label, const char* value)
     ImGui::PopID();
 }
 
-bool InspectorPanel::beginComponentHeader(const char* name, ComponentMenuState& menu, ImTextureID icon)
+bool InspectorPanel::beginComponentHeader(const char* name, ComponentMenuState& menu,
+    const char* iconGlyph, ImVec4 iconColor)
 {
     ImGui::PushID(name);
 
@@ -84,26 +100,33 @@ bool InspectorPanel::beginComponentHeader(const char* name, ComponentMenuState& 
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
         ImGui::OpenPopup("##ComponentCtx");
 
-    float lineHeight = ImGui::GetFrameHeight();
-    float textHeight = ImGui::GetTextLineHeight();
+    const ImVec2 hdrMin = ImGui::GetItemRectMin();
+    const ImVec2 hdrMax = ImGui::GetItemRectMax();
+    const float hdrCenterY = (hdrMin.y + hdrMax.y) * 0.5f;
+    const float lineHeight = ImGui::GetFrameHeight();
+    const float textHeight = ImGui::GetTextLineHeight();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
 
-    // Icon comes after the arrow
-    ImGui::SameLine();
-    if (icon)
+    // Crisp vector icon after the disclosure arrow (aligned in a fixed 18px slot)
+    float labelOffsetX = hdrMin.x + ImGui::GetTreeNodeToLabelSpacing();
+    if (iconGlyph && iconGlyph[0] != '\0')
     {
-        float iconSize = 16.0f;
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (lineHeight - iconSize) * 0.5f);
-        ImGui::Image(icon, ImVec2(iconSize, iconSize), ImVec2(0, 0), ImVec2(1, 1));
-        ImGui::SameLine();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - (lineHeight - iconSize) * 0.5f);
+        constexpr float iconSlotW = 18.0f;
+        const ImVec2 gs = ImGui::CalcTextSize(iconGlyph);
+        const ImVec2 iconPos(
+            std::floor(labelOffsetX + (iconSlotW - gs.x) * 0.5f),
+            std::floor(hdrCenterY - gs.y * 0.5f));
+        dl->AddText(iconPos, Theme::U32(iconColor), iconGlyph);
+        labelOffsetX += iconSlotW + 6.0f;
     }
 
-    // Label after the icon
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (lineHeight - textHeight) * 0.5f);
-    ImGui::TextUnformatted(name);
+    // Component title label
+    dl->AddText(
+        ImVec2(std::floor(labelOffsetX), std::floor(hdrCenterY - textHeight * 0.5f)),
+        Theme::U32(Theme::Text()), name);
 
     // Button with 3 dots
-    float btnW = ImGui::GetFrameHeight() - 2.0f;
+    float btnW = lineHeight - 2.0f;
     float rightEdge = ImGui::GetWindowContentRegionMax().x;
     ImGui::SameLine(rightEdge - btnW);
 
@@ -172,12 +195,13 @@ template<typename T, typename MenuState>
 static void drawComponent(
     const char* label,
     T& component,
-    ImTextureID icon,
+    const char* iconGlyph,
+    ImVec4 iconColor,
     MenuState& menu,
-    bool (*beginHeader)(const char*, MenuState&, ImTextureID),
+    bool (*beginHeader)(const char*, MenuState&, const char*, ImVec4),
     EditorFields::PickerFn picker = nullptr)
 {
-    if (beginHeader(label, menu, icon))
+    if (beginHeader(label, menu, iconGlyph, iconColor))
     {
         BeginPropertyTable();
         EditorFields visitor;
@@ -237,8 +261,14 @@ void InspectorPanel::Draw()
 {
     ImGui::Begin(NOVA_WIN_INSPECTOR);
 
-    if (m_ctxRef->selectedEntity == -1 || !m_ctxRef->activeSceneRef)
+    m_ctxRef->PruneSelection(m_ctxRef->activeSceneRef);
+
+    if (!m_ctxRef->HasSelection() || !m_ctxRef->activeSceneRef)
     {
+        s_multiChanged = false;
+        s_multiIds.clear();
+        s_multiBefore.clear();
+
         // Centered empty state
         const char* msg = ICON_FA_ARROW_POINTER "  Select an entity to inspect";
         const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -251,10 +281,27 @@ void InspectorPanel::Draw()
         return;
     }
 
+    if (m_ctxRef->selection.size() > 1)
+    {
+        drawMultiSelection();
+        ImGui::End();
+        return;
+    }
+
+    s_multiChanged = false;
+    s_multiIds.clear();
+    s_multiBefore.clear();
+
     ProjectManager* pm = Services::Fetch<ProjectManager>();
     const std::filesystem::path projectRoot = (pm && pm->HasProject()) ? pm->Current().root : std::filesystem::path();
 
-    EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
+    EntityID entity = m_ctxRef->PrimarySelected();
+    if (entity == INVALID_ENTITY || !m_ecsRef->EntityExists(entity))
+    {
+        m_ctxRef->ClearSelection();
+        ImGui::End();
+        return;
+    }
 
     if (entity != s_entity || m_ctxRef->activeSceneRef != s_scene)
     {
@@ -326,8 +373,8 @@ void InspectorPanel::Draw()
             if (Transform2D* t = m_ecsRef->GetComponent<Transform2D>(entity))
             {
                 menu.canPaste = std::holds_alternative<Transform2D>(m_clipboard);
-                ImTextureID iconHandle = m_iconTransform ? (ImTextureID)(intptr_t)m_iconTransform->GetHandle() : 0;
-                drawComponent("Transform2D", *t, iconHandle, menu, &InspectorPanel::beginComponentHeader);
+                drawComponent("Transform2D", *t, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT,
+                    Theme::AccentText(), menu, &InspectorPanel::beginComponentHeader);
 
                 if (menu.copyRequested)
                     m_clipboard = *t;
@@ -355,8 +402,8 @@ void InspectorPanel::Draw()
             if (Camera2D* c = m_ecsRef->GetComponent<Camera2D>(entity))
             {
                 menu.canPaste = std::holds_alternative<Camera2D>(m_clipboard);
-                ImTextureID iconHandle = m_iconCamera ? (ImTextureID)(intptr_t)m_iconCamera->GetHandle() : 0;
-                drawComponent("Camera2D", *c, iconHandle, menu, &InspectorPanel::beginComponentHeader);
+                drawComponent("Camera2D", *c, ICON_FA_VIDEO,
+                    Theme::WarnColor(), menu, &InspectorPanel::beginComponentHeader);
 
                 if (menu.copyRequested)
                     m_clipboard = *c;
@@ -388,7 +435,6 @@ void InspectorPanel::Draw()
             if (Sprite2D* s = m_ecsRef->GetComponent<Sprite2D>(entity))
             {
                 menu.canPaste = std::holds_alternative<Sprite2D>(m_clipboard);
-                ImTextureID iconHandle = m_iconSprite ? (ImTextureID)(intptr_t)m_iconSprite->GetHandle() : 0;
 
                 std::string before = s->texture
                     ? ToProjectRelative(m_contentLoaderRef->GetTexturePath(s->texture), projectRoot) : "";
@@ -412,7 +458,8 @@ void InspectorPanel::Draw()
                         }
                     };
 
-                drawComponent("Sprite2D", *s, iconHandle, menu, &InspectorPanel::beginComponentHeader, picker);
+                drawComponent("Sprite2D", *s, ICON_FA_IMAGE,
+                    Theme::Rgb(132, 214, 168), menu, &InspectorPanel::beginComponentHeader, picker);
 
                 s = m_ecsRef->GetComponent<Sprite2D>(entity);
                 if (s)
@@ -473,8 +520,8 @@ void InspectorPanel::Draw()
             if (RigidBody2D* rb = m_ecsRef->GetComponent<RigidBody2D>(entity))
             {
                 menu.canPaste = std::holds_alternative<RigidBody2DClipboard>(m_clipboard);
-                ImTextureID iconHandle = m_iconRigidbody ? (ImTextureID)(intptr_t)m_iconRigidbody->GetHandle() : 0;
-                drawComponent("RigidBody2D", *rb, iconHandle, menu, &InspectorPanel::beginComponentHeader);
+                drawComponent("RigidBody2D", *rb, ICON_FA_ATOM,
+                    Theme::Rgb(116, 210, 224), menu, &InspectorPanel::beginComponentHeader);
 
                 if (menu.copyRequested)
                 {
@@ -568,7 +615,6 @@ void InspectorPanel::Draw()
             if (Tilemap2D* tm = m_ecsRef->GetComponent<Tilemap2D>(entity))
             {
                 menu.canPaste = std::holds_alternative<Tilemap2DClipboard>(m_clipboard);
-                ImTextureID iconHandle = m_iconTilemap ? (ImTextureID)(intptr_t)m_iconTilemap->GetHandle() : 0;
 
                 // Open file picker (next frame) and mark dirty (this frame) when adding path
                 auto picker = [this, entity, tm, projectRoot](
@@ -613,7 +659,8 @@ void InspectorPanel::Draw()
                             m_ctxRef->scenePanelRef->MarkSceneAsDirty();
                     };
 
-                drawComponent("Tilemap2D", *tm, iconHandle, menu, &InspectorPanel::beginComponentHeader, picker);
+                drawComponent("Tilemap2D", *tm, ICON_FA_TABLE_CELLS,
+                    Theme::Rgb(192, 158, 245), menu, &InspectorPanel::beginComponentHeader, picker);
 
                 // Fetch component again
                 tm = m_ecsRef->GetComponent<Tilemap2D>(entity);
@@ -825,7 +872,7 @@ void InspectorPanel::Draw()
                     sp->texturePath = ToProjectRelative(dropped, projectRoot);
                 }
             }
-            else if (ext == ".hpp")
+            else if (ext == ".hpp" || ext == ".h" || ext == ".cpp")
             {
                 if (!m_ecsRef->HasComponent<BehaviorScript>(entity))
                     m_ecsRef->AddComponent<BehaviorScript>(entity, BehaviorScript());
@@ -835,8 +882,17 @@ void InspectorPanel::Draw()
                 noExt.replace_extension();
                 bs->scriptPath = ToProjectRelative(noExt, projectRoot);
                 bs->behaviorName = dropped.stem().string();
-                if (m_ctxRef->scenePanelRef)
+                bs->instance.reset();
+                bs->started = false;
+                if (BehaviorRegistry::Get().Has(bs->behaviorName))
+                {
+                    if (auto scriptSys = m_ecsRef->GetSystem<ScriptSystem>())
+                        scriptSys->InstantiateBehavior(entity);
+                }
+                else if (m_ctxRef->scenePanelRef)
+                {
                     m_ctxRef->scenePanelRef->RequestScriptBuild();
+                }
             }
             else
             {
@@ -875,31 +931,349 @@ void InspectorPanel::Draw()
         }
     }
 
-    // If components have been modified, mark scene as dirty
-    if (!editedBefore && g.ActiveIdHasBeenEditedThisFrame)
+    // If components have been modified, mark scene as dirty (only in Edit mode; Play edits are discarded on Stop)
+    if (!m_ctxRef->IsPlaying())
     {
-        s_changed = true;
-        if (m_ctxRef->scenePanelRef)
-            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
-    }
+        if (!editedBefore && g.ActiveIdHasBeenEditedThisFrame)
+        {
+            s_changed = true;
+            if (m_ctxRef->scenePanelRef)
+                m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        }
 
-    if (s_changed && !ImGui::IsAnyItemActive() && s_before)
+        if (s_changed && !ImGui::IsAnyItemActive() && s_before)
+        {
+            auto before = s_before;
+            auto after = m_ecsRef->SnapshotComponents(entity);
+            m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(after, before));
+            s_before = after;
+            s_changed = false;
+            if (m_ctxRef->scenePanelRef)
+                m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        }
+    }
+    else
     {
-        auto before = s_before;
-        auto after = m_ecsRef->SnapshotComponents(entity);
-        m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(after, before));
-        s_before = after;
         s_changed = false;
-        if (m_ctxRef->scenePanelRef)
-            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
     }
 
     ImGui::End();
 }
 
+void InspectorPanel::drawMultiSelection()
+{
+    const size_t totalSelected = m_ctxRef->selection.size();
+    std::vector<EntityID> targets;
+    targets.reserve(totalSelected);
+    for (EntityID id : m_ctxRef->selection)
+    {
+        if (m_ecsRef->EntityExists(id) && m_ecsRef->HasComponent<Transform2D>(id))
+            targets.push_back(id);
+    }
+
+    // Header summary card
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float availW = ImGui::GetContentRegionAvail().x;
+        dl->ChannelsSplit(2);
+        dl->ChannelsSetCurrent(1);
+
+        const ImVec2 cardStart = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+        ImGui::Dummy(ImVec2(availW, 6.0f));
+        ImGui::Indent(10.0f);
+
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentText());
+        ImGui::TextUnformatted(ICON_FA_LAYER_GROUP);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(0.0f, 8.0f);
+
+        char headerBuf[96];
+        std::snprintf(headerBuf, sizeof(headerBuf), "%zu Entities Selected", totalSelected);
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::Text());
+        ImGui::TextUnformatted(headerBuf);
+        ImGui::PopStyleColor();
+
+        if (targets.empty())
+            ImGui::TextDisabled("None of the selected entities have a Transform2D");
+        else if (targets.size() == totalSelected)
+            ImGui::TextDisabled("Editing shared Transform2D across all %zu entities", totalSelected);
+        else
+            ImGui::TextDisabled("Editing shared Transform2D (%zu of %zu entities)", targets.size(), totalSelected);
+
+        ImGui::Unindent(10.0f);
+        ImGui::Dummy(ImVec2(availW, 6.0f));
+        ImGui::EndGroup();
+
+        const ImVec2 cardEnd(cardStart.x + availW, ImGui::GetItemRectMax().y);
+        dl->ChannelsSetCurrent(0);
+        dl->AddRectFilled(cardStart, cardEnd, Theme::U32(Theme::Sunken()), 4.0f);
+        dl->AddRect(cardStart, cardEnd, Theme::U32(Theme::Border()), 4.0f, 0, 1.0f);
+        dl->ChannelsMerge();
+    }
+
+    ImGui::Spacing();
+
+    if (targets.empty())
+    {
+        s_multiChanged = false;
+        s_multiIds.clear();
+        s_multiBefore.clear();
+        return;
+    }
+
+    // Snapshot before-state for group undo when selection changes or idle
+    if (s_multiScene != m_ctxRef->activeSceneRef || s_multiIds != targets)
+    {
+        s_multiScene = m_ctxRef->activeSceneRef;
+        s_multiIds = targets;
+        s_multiChanged = false;
+        s_multiBefore.clear();
+        s_multiBefore.reserve(targets.size());
+        for (EntityID id : targets)
+            s_multiBefore.emplace_back(id, *m_ecsRef->GetComponent<Transform2D>(id));
+    }
+    else if (!s_multiChanged && !ImGui::IsAnyItemActive())
+    {
+        s_multiBefore.clear();
+        s_multiBefore.reserve(targets.size());
+        for (EntityID id : targets)
+            s_multiBefore.emplace_back(id, *m_ecsRef->GetComponent<Transform2D>(id));
+    }
+
+    // Compute shared / mixed Transform2D values
+    auto computeChannel = [&](auto getter, float& outAvg, bool& outMixed)
+    {
+        const float first = getter(*m_ecsRef->GetComponent<Transform2D>(targets[0]));
+        double sum = first;
+        outMixed = false;
+        for (size_t i = 1; i < targets.size(); ++i)
+        {
+            const float v = getter(*m_ecsRef->GetComponent<Transform2D>(targets[i]));
+            if (std::abs(v - first) > 1e-3f)
+                outMixed = true;
+            sum += v;
+        }
+        outAvg = static_cast<float>(sum / static_cast<double>(targets.size()));
+    };
+
+    float posX = 0.0f, posY = 0.0f, rot = 0.0f, sclX = 1.0f, sclY = 1.0f;
+    bool mixPosX = false, mixPosY = false, mixRot = false, mixSclX = false, mixSclY = false;
+    computeChannel([](const Transform2D& t) { return t.position.x; }, posX, mixPosX);
+    computeChannel([](const Transform2D& t) { return t.position.y; }, posY, mixPosY);
+    computeChannel([](const Transform2D& t) { return t.rotation; }, rot, mixRot);
+    computeChannel([](const Transform2D& t) { return t.scale.x; }, sclX, mixSclX);
+    computeChannel([](const Transform2D& t) { return t.scale.y; }, sclY, mixSclY);
+
+    ComponentMenuState menu;
+    menu.canRemove = false;
+    menu.canMoveUp = false;
+    menu.canMoveDown = false;
+    menu.canPaste = std::holds_alternative<Transform2D>(m_clipboard);
+
+    bool editedThisFrame = false;
+
+    if (beginComponentHeader("Transform2D", menu, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, Theme::AccentText()))
+    {
+        auto pushStyle = []()
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.094f, 0.094f, 0.094f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.125f, 0.125f, 0.125f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.15f, 0.15f, 0.15f, 1.00f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.26f, 0.26f, 0.26f, 1.00f));
+        };
+        auto popStyle = []()
+        {
+            ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar(3);
+        };
+
+        // Renders a DragFloat that displays a clean "—" when mixed and idle, applies delta on drag, or sets directly on text entry
+        auto drawMixedDrag = [&](const char* dragId, float avgVal, bool mixed, float speed, float width,
+            auto applyDelta, auto applySet)
+        {
+            const ImGuiID widgetId = ImGui::GetID(dragId);
+            const bool isActive = (ImGui::GetActiveID() == widgetId);
+            const bool showDash = mixed && !isActive;
+
+            float val = avgVal;
+            ImGui::SetNextItemWidth(width);
+            if (showDash)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+
+            const bool changed = ImGui::DragFloat(dragId, &val, speed, 0.0f, 0.0f, "%.2f");
+            const bool isInputText = ImGui::TempInputIsActive(widgetId);
+
+            if (showDash)
+            {
+                ImGui::PopStyleColor();
+                const ImVec2 rMin = ImGui::GetItemRectMin();
+                const ImVec2 rMax = ImGui::GetItemRectMax();
+                const char* dash = "\xE2\x80\x94"; // em-dash
+                const ImVec2 ts = ImGui::CalcTextSize(dash);
+                ImGui::GetWindowDrawList()->AddText(
+                    ImVec2(rMin.x + (rMax.x - rMin.x - ts.x) * 0.5f,
+                           rMin.y + (rMax.y - rMin.y - ts.y) * 0.5f),
+                    Theme::U32(Theme::TextDim(), 0.75f), dash);
+            }
+
+            if (changed)
+            {
+                if (mixed && !isInputText)
+                    applyDelta(val - avgVal);
+                else
+                    applySet(val);
+                editedThisFrame = true;
+            }
+        };
+
+        auto drawMixedAxis = [&](const char* axisLabel, const char* dragId, float avgVal, bool mixed,
+            float speed, float resetVal, float width, const ImVec4& baseCol, const ImVec4& hoverCol,
+            auto applyDelta, auto applySet)
+        {
+            const float h = ImGui::GetFrameHeight();
+            const float capW = 20.0f;
+            const float capGap = 3.0f;
+            const float dragW = std::max(32.0f, width - capW - capGap);
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_Button, baseCol);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hoverCol);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, baseCol);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.92f, 0.92f, 0.90f, 0.95f));
+            if (ImGui::Button(axisLabel, ImVec2(capW, h)))
+            {
+                applySet(resetVal);
+                editedThisFrame = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Click to set all to %.0f", resetVal);
+            ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar(3);
+
+            ImGui::SameLine(0.0f, capGap);
+            drawMixedDrag(dragId, avgVal, mixed, speed, dragW, applyDelta, applySet);
+        };
+
+        BeginPropertyTable();
+        pushStyle();
+
+        // Position
+        NextRow();
+        ImGui::PushID("MultiPos");
+        PropLabel("Position");
+        {
+            const float gap = 6.0f;
+            const float halfW = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+            drawMixedAxis("X##mpx", "##mpx", posX, mixPosX, 0.1f, 0.0f, halfW,
+                ImVec4(0.58f, 0.30f, 0.30f, 1.00f), ImVec4(0.68f, 0.36f, 0.36f, 1.00f),
+                [&](float d) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->position.x += d; },
+                [&](float v) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->position.x = v; });
+            ImGui::SameLine(0.0f, gap);
+            drawMixedAxis("Y##mpy", "##mpy", posY, mixPosY, 0.1f, 0.0f, halfW,
+                ImVec4(0.32f, 0.52f, 0.36f, 1.00f), ImVec4(0.38f, 0.60f, 0.42f, 1.00f),
+                [&](float d) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->position.y += d; },
+                [&](float v) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->position.y = v; });
+        }
+        ImGui::PopID();
+
+        // Rotation
+        NextRow();
+        ImGui::PushID("MultiRot");
+        PropLabel("Rotation");
+        drawMixedDrag("##mrot", rot, mixRot, 0.1f, -1.0f,
+            [&](float d) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->rotation += d; },
+            [&](float v) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->rotation = v; });
+        ImGui::PopID();
+
+        // Scale
+        NextRow();
+        ImGui::PushID("MultiScale");
+        PropLabel("Scale");
+        {
+            const float gap = 6.0f;
+            const float halfW = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+            drawMixedAxis("X##msx", "##msx", sclX, mixSclX, 0.05f, 1.0f, halfW,
+                ImVec4(0.58f, 0.30f, 0.30f, 1.00f), ImVec4(0.68f, 0.36f, 0.36f, 1.00f),
+                [&](float d) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->scale.x += d; },
+                [&](float v) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->scale.x = v; });
+            ImGui::SameLine(0.0f, gap);
+            drawMixedAxis("Y##msy", "##msy", sclY, mixSclY, 0.05f, 1.0f, halfW,
+                ImVec4(0.32f, 0.52f, 0.36f, 1.00f), ImVec4(0.38f, 0.60f, 0.42f, 1.00f),
+                [&](float d) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->scale.y += d; },
+                [&](float v) { for (EntityID id : targets) m_ecsRef->GetComponent<Transform2D>(id)->scale.y = v; });
+        }
+        ImGui::PopID();
+
+        popStyle();
+        EndPropertyTable();
+        EndComponent();
+    }
+
+    if (menu.copyRequested)
+        m_clipboard = *m_ecsRef->GetComponent<Transform2D>(targets.back());
+
+    if (menu.resetRequested)
+    {
+        for (EntityID id : targets)
+            *m_ecsRef->GetComponent<Transform2D>(id) = Transform2D();
+        editedThisFrame = true;
+    }
+
+    if (menu.pasteRequested && menu.canPaste)
+    {
+        const Transform2D& clip = std::get<Transform2D>(m_clipboard);
+        for (EntityID id : targets)
+            *m_ecsRef->GetComponent<Transform2D>(id) = clip;
+        editedThisFrame = true;
+    }
+
+    if (editedThisFrame)
+    {
+        if (auto ts = m_ecsRef->GetSystem<TransformSystem2D>())
+            ts->Update();
+        s_multiChanged = true;
+        if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+    }
+
+    if (!m_ctxRef->IsPlaying())
+    {
+        if (s_multiChanged && !ImGui::IsAnyItemActive() && !s_multiBefore.empty())
+        {
+            auto before = s_multiBefore;
+            std::vector<std::pair<EntityID, Transform2D>> after;
+            after.reserve(targets.size());
+            for (EntityID id : targets)
+                after.emplace_back(id, *m_ecsRef->GetComponent<Transform2D>(id));
+
+            ECS* ecs = m_ecsRef;
+            m_ctxRef->history.Execute(std::make_unique<LambdaCommand>(
+                [ecs, after] { applyTransformBatch(ecs, after); },
+                [ecs, before] { applyTransformBatch(ecs, before); }));
+
+            s_multiBefore = after;
+            s_multiChanged = false;
+            if (m_ctxRef->scenePanelRef)
+                m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+        }
+    }
+    else
+    {
+        s_multiChanged = false;
+    }
+}
+
 void InspectorPanel::drawAddComponentMenu()
 {
     EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
+    if (!m_ecsRef->EntityExists(entity))
+        return;
 
     if (ImGui::Button(ICON_FA_PLUS "  Add Component", ImVec2(-1.0f, 28.0f)))
         ImGui::OpenPopup("AddComponentPopup");
@@ -943,220 +1317,687 @@ void InspectorPanel::drawAddComponentMenu()
 
 void InspectorPanel::drawBehaviorScript(BehaviorScript& bs, ComponentMenuState& menu)
 {
-    ImTextureID iconHandle = m_iconScript ? (ImTextureID)(intptr_t)m_iconScript->GetHandle() : 0;
-    if (beginComponentHeader("BehaviorScript", menu, iconHandle))
+    EntityID entity = static_cast<EntityID>(m_ctxRef->selectedEntity);
+    ProjectManager* pm = Services::Fetch<ProjectManager>();
+    const std::filesystem::path projectRoot = (pm && pm->HasProject()) ? pm->Current().root : std::filesystem::path();
+
+    // Auto-instantiate behavior if registered in DLL and not yet created
+    if (!bs.instance && !bs.behaviorName.empty() && BehaviorRegistry::Get().Has(bs.behaviorName))
     {
-        if (bs.scriptPath.empty())
+        if (auto scriptSys = m_ecsRef->GetSystem<ScriptSystem>())
+            scriptSys->InstantiateBehavior(entity);
+    }
+
+    struct ScriptEntry
+    {
+        std::string className;
+        std::string relBasePath;
+        std::string folderLabel;
+        bool hasHpp = false;
+        bool hasCpp = false;
+    };
+
+    static std::vector<ScriptEntry> s_scripts;
+    static char s_scriptFilter[64] = {};
+
+    auto refreshScriptList = [&]()
+    {
+        s_scripts.clear();
+        s_scriptFilter[0] = '\0';
+        if (!pm || !pm->HasProject())
+            return;
+
+        std::error_code ec;
+        std::unordered_map<std::string, size_t> byBase;
+        std::filesystem::recursive_directory_iterator it(pm->Current().scripts, ec), end;
+        for (; !ec && it != end; it.increment(ec))
+        {
+            if (!it->is_regular_file(ec)) continue;
+            std::string ext = it->path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ext != ".hpp" && ext != ".h" && ext != ".cpp")
+                continue;
+
+            std::filesystem::path noExt = it->path();
+            noExt.replace_extension();
+            const std::string relBase = ToProjectRelative(noExt, projectRoot);
+
+            auto found = byBase.find(relBase);
+            if (found == byBase.end())
+            {
+                ScriptEntry entry;
+                entry.className = it->path().stem().string();
+                entry.relBasePath = relBase;
+                std::filesystem::path relDir = std::filesystem::relative(it->path().parent_path(), pm->Current().scripts, ec);
+                if (!ec && !relDir.empty() && relDir != ".")
+                    entry.folderLabel = relDir.generic_string();
+                entry.hasHpp = (ext == ".hpp" || ext == ".h");
+                entry.hasCpp = (ext == ".cpp");
+                byBase[relBase] = s_scripts.size();
+                s_scripts.push_back(std::move(entry));
+            }
+            else
+            {
+                if (ext == ".hpp" || ext == ".h") s_scripts[found->second].hasHpp = true;
+                if (ext == ".cpp") s_scripts[found->second].hasCpp = true;
+            }
+        }
+
+        std::sort(s_scripts.begin(), s_scripts.end(),
+            [](const ScriptEntry& a, const ScriptEntry& b) { return a.className < b.className; });
+    };
+
+    auto bindScriptEntry = [&](const ScriptEntry& entry)
+    {
+        if (bs.instance && bs.started)
+            bs.instance->OnDestroy();
+        bs.scriptPath = entry.relBasePath;
+        bs.behaviorName = entry.className;
+        bs.instance.reset();
+        bs.started = false;
+        s_changed = true;
+        if (BehaviorRegistry::Get().Has(bs.behaviorName))
+        {
+            if (auto scriptSys = m_ecsRef->GetSystem<ScriptSystem>())
+                scriptSys->InstantiateBehavior(entity);
+        }
+        else if (m_ctxRef->scenePanelRef)
+        {
+            m_ctxRef->scenePanelRef->RequestScriptBuild(true);
+        }
+        if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+    };
+
+    auto drawScriptPickerPopup = [&]()
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+        if (ImGui::BeginPopup("##PickScript"))
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, Theme::Sunken());
+            ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderStrong());
+            ImGui::SetNextItemWidth(270.0f);
+            if (ImGui::IsWindowAppearing())
+                ImGui::SetKeyboardFocusHere();
+            ImGui::InputTextWithHint("##scriptFilter", ICON_FA_MAGNIFYING_GLASS "  Search scripts...",
+                s_scriptFilter, sizeof(s_scriptFilter));
+            ImGui::PopStyleColor(2);
+            ImGui::PopStyleVar(2);
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            std::string filterLower = s_scriptFilter;
+            std::transform(filterLower.begin(), filterLower.end(), filterLower.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::Sunken());
+            ImGui::BeginChild("##scriptList", ImVec2(270.0f, 210.0f), true);
+            int shown = 0;
+            for (const auto& entry : s_scripts)
+            {
+                std::string nameLower = entry.className;
+                std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (!filterLower.empty() && nameLower.find(filterLower) == std::string::npos)
+                    continue;
+
+                ++shown;
+                const bool isCurrent = (!bs.behaviorName.empty() && bs.behaviorName == entry.className);
+                ImGui::PushID(entry.relBasePath.c_str());
+                if (ImGui::Selectable("##pickRow", isCurrent, ImGuiSelectableFlags_None, ImVec2(0.0f, 26.0f)))
+                {
+                    bindScriptEntry(entry);
+                    ImGui::CloseCurrentPopup();
+                }
+
+                const ImVec2 rMin = ImGui::GetItemRectMin();
+                const ImVec2 rMax = ImGui::GetItemRectMax();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const float cy = (rMin.y + rMax.y) * 0.5f;
+                const float lineH = ImGui::GetTextLineHeight();
+
+                dl->AddText(ImVec2(rMin.x + 6.0f, cy - lineH * 0.5f),
+                    Theme::U32(Theme::AccentText()), ICON_FA_FILE_CODE);
+                dl->AddText(ImVec2(rMin.x + 26.0f, cy - lineH * 0.5f),
+                    Theme::U32(Theme::Text()), entry.className.c_str());
+
+                if (!entry.folderLabel.empty())
+                {
+                    const ImVec2 fs = ImGui::CalcTextSize(entry.folderLabel.c_str());
+                    dl->AddText(ImVec2(rMax.x - fs.x - 6.0f, cy - lineH * 0.5f),
+                        Theme::U32(Theme::TextDim(), 0.7f), entry.folderLabel.c_str());
+                }
+                ImGui::PopID();
+            }
+
+            if (shown == 0)
+            {
+                ImGui::Spacing();
+                ImGui::TextDisabled("  No scripts found in scripts/");
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar();
+    };
+
+    if (beginComponentHeader("BehaviorScript", menu, ICON_FA_FILE_CODE, Theme::AccentText()))
+    {
+        const bool isBuilding = m_ctxRef->scenePanelRef && m_ctxRef->scenePanelRef->IsBuilding();
+        const bool isPlaying  = m_ctxRef->IsPlaying();
+
+        if (bs.scriptPath.empty() && bs.behaviorName.empty())
         {
             static char s_dirBuf[512] = {};
             static char s_classNameBuf[128] = {};
-            static bool s_dirInitialized = false;
+            static std::string s_lastProjectRoot;
 
-            // Pre fill the directory with the project's scripts folder on first use
-            if (!s_dirInitialized)
+            if (pm && pm->HasProject())
             {
-                ProjectManager* pm = Services::Fetch<ProjectManager>();
-                if (pm && pm->HasProject())
+                const std::string curRoot = pm->Current().root.string();
+                if (s_lastProjectRoot != curRoot)
                 {
+                    s_lastProjectRoot = curRoot;
                     std::string scriptsDir = pm->Current().scripts.string();
-                    std::strncpy(s_dirBuf, scriptsDir.c_str(), sizeof(s_dirBuf) - 1);
-                    s_dirBuf[sizeof(s_dirBuf) - 1] = '\0';
+                    std::snprintf(s_dirBuf, sizeof(s_dirBuf), "%s", scriptsDir.c_str());
                 }
-                s_dirInitialized = true;
             }
 
-            static std::vector<std::filesystem::path> s_scripts;
-            static char s_scriptFilter[64] = {};
+            // Recessed empty state card
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float availW = ImGui::GetContentRegionAvail().x;
+            dl->ChannelsSplit(2);
+            dl->ChannelsSetCurrent(1);
 
-            if (ImGui::Button("Select Existing Script...", ImVec2(-1.0f, 0.0f)))
+            const ImVec2 cardStart = ImGui::GetCursorScreenPos();
+            ImGui::BeginGroup();
+            ImGui::Dummy(ImVec2(availW, 4.0f));
+            ImGui::Indent(10.0f);
+
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
+            ImGui::TextUnformatted(ICON_FA_FILE_CODE "  No Script Assigned");
+            ImGui::PopStyleColor();
+
+            ImGui::PushTextWrapPos(cardStart.x + availW - 10.0f);
+            ImGui::TextDisabled("Drag a .hpp or .cpp file onto the Inspector, or choose an existing script below.");
+            ImGui::PopTextWrapPos();
+
+            ImGui::Spacing();
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+            if (ImGui::Button(ICON_FA_MAGNIFYING_GLASS "  Select Existing Script...", ImVec2(availW - 20.0f, 26.0f)))
             {
-                s_scripts.clear();
-                s_scriptFilter[0] = '\0';
-                ProjectManager* pm = Services::Fetch<ProjectManager>();
-                if (pm && pm->HasProject())
-                {
-                    std::error_code ec;
-                    std::filesystem::recursive_directory_iterator it(pm->Current().scripts, ec), end;
-                    for (; !ec && it != end; it.increment(ec))
-                        if (it->is_regular_file(ec) && it->path().extension() == ".hpp")
-                            s_scripts.push_back(it->path());
-                    std::sort(s_scripts.begin(), s_scripts.end());
-                }
+                refreshScriptList();
                 ImGui::OpenPopup("##PickScript");
             }
+            ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar();
 
-            if (ImGui::BeginPopup("##PickScript"))
+            ImGui::Unindent(10.0f);
+            ImGui::Dummy(ImVec2(availW, 6.0f));
+            ImGui::EndGroup();
+
+            const ImVec2 cardEnd(cardStart.x + availW, ImGui::GetItemRectMax().y);
+            dl->ChannelsSetCurrent(0);
+            dl->AddRectFilled(cardStart, cardEnd, Theme::U32(Theme::Sunken()), 4.0f);
+            dl->AddRect(cardStart, cardEnd, Theme::U32(Theme::Border()), 4.0f, 0, 1.0f);
+            dl->ChannelsMerge();
+
+            drawScriptPickerPopup();
+
+            ImGui::Spacing();
+
+            // Collapsible "Create New Script" drawer
+            ImGui::PushStyleColor(ImGuiCol_Header, Theme::Raised());
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Theme::RaisedHover());
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, Theme::RaisedHover());
+            const bool createOpen = ImGui::TreeNodeEx("##CreateNewScript",
+                ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding,
+                ICON_FA_PLUS "  Create New Script");
+            ImGui::PopStyleColor(3);
+
+            if (createOpen)
             {
-                ImGui::SetNextItemWidth(260.0f);
-                ImGui::InputTextWithHint("##scriptFilter", "Search...", s_scriptFilter, sizeof(s_scriptFilter));
-                ImGui::Separator();
-                ImGui::BeginChild("##scriptList", ImVec2(260.0f, 200.0f));
-                for (const auto& p : s_scripts)
+                ImGui::Spacing();
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
+                ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.094f, 0.094f, 0.094f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.125f, 0.125f, 0.125f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.15f, 0.15f, 0.15f, 1.00f));
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.26f, 0.26f, 0.26f, 1.00f));
+
+                BeginPropertyTable();
+
+                // Directory row
+                NextRow();
+                ImGui::PushID("scriptdir");
+                PropLabel("Directory");
+                const float btnH = ImGui::GetFrameHeight();
+                ImGui::SetNextItemWidth(-btnH - 4.0f);
+                ImGui::InputText("##dir", s_dirBuf, sizeof(s_dirBuf));
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::Button("...##dir", ImVec2(btnH, btnH)))
                 {
-                    std::string name = p.stem().string();
-                    if (s_scriptFilter[0] && name.find(s_scriptFilter) == std::string::npos) continue;
-                    if (ImGui::Selectable(name.c_str()))
-                    {
-                        ProjectManager* pm = Services::Fetch<ProjectManager>();
-                        std::filesystem::path noExt = p;
-                        noExt.replace_extension();
-                        bs.scriptPath = ToProjectRelative(noExt, pm ? pm->Current().root : std::filesystem::path());
-                        bs.behaviorName = name;
-                        if (m_ctxRef->scenePanelRef)
-                            m_ctxRef->scenePanelRef->RequestScriptBuild();
-                        ImGui::CloseCurrentPopup();
-                    }
+                    std::string startPath;
+                    if (s_dirBuf[0] != '\0' && std::filesystem::is_directory(s_dirBuf))
+                        startPath = s_dirBuf;
+                    else if (pm && pm->HasProject())
+                        startPath = pm->Current().scripts.string();
+
+                    std::string chosen = OpenNativeFolderDialog("Select Script Directory", startPath);
+                    if (!chosen.empty())
+                        std::snprintf(s_dirBuf, sizeof(s_dirBuf), "%s", chosen.c_str());
                 }
-                ImGui::EndChild();
-                ImGui::EndPopup();
-            }
+                ImGui::PopID();
 
-            BeginPropertyTable();
+                // Class name row
+                NextRow();
+                ImGui::PushID("scriptname");
+                PropLabel("Class Name");
+                ImGui::SetNextItemWidth(-1.0f);
+                ImGui::InputTextWithHint("##name", "e.g. PlayerController", s_classNameBuf, sizeof(s_classNameBuf));
+                ImGui::PopID();
 
-            // Directory row
-            NextRow();
-            ImGui::PushID("scriptdir");
-            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Directory");
-            ImGui::TableSetColumnIndex(1);
-            float btnH = ImGui::GetFrameHeight();
-            ImGui::SetNextItemWidth(-btnH - ImGui::GetStyle().ItemSpacing.x);
-            ImGui::InputText("##dir", s_dirBuf, sizeof(s_dirBuf));
-            ImGui::SameLine();
-            if (ImGui::Button("...##dir", ImVec2(btnH, btnH)))
-            {
-                ProjectManager* pm = Services::Fetch<ProjectManager>();
-                std::string startPath;
-                if (s_dirBuf[0] != '\0' && std::filesystem::is_directory(s_dirBuf))
-                    startPath = s_dirBuf;
-                else if (pm && pm->HasProject())
-                    startPath = pm->Current().scripts.string();
-
-                std::string chosen = OpenNativeFolderDialog("Select Script Directory", startPath);
-                if (!chosen.empty())
+                if (s_classNameBuf[0] != '\0')
                 {
-                    std::strncpy(s_dirBuf, chosen.c_str(), sizeof(s_dirBuf) - 1);
-                    s_dirBuf[sizeof(s_dirBuf) - 1] = '\0';
+                    char filesPreview[300];
+                    std::snprintf(filesPreview, sizeof(filesPreview), "%s.hpp / %s.cpp", s_classNameBuf, s_classNameBuf);
+                    NextRow(); FieldReadOnly("Files", filesPreview);
                 }
+
+                EndPropertyTable();
+
+                ImGui::PopStyleColor(4);
+                ImGui::PopStyleVar(3);
+
+                ImGui::Spacing();
+                const bool canCreate = (s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0');
+                ImGui::BeginDisabled(!canCreate);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+                ImGui::PushStyleColor(ImGuiCol_Button, Theme::Success());
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::SuccessHover());
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::SuccessActive());
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+                if (ImGui::Button(ICON_FA_PLUS "  Create & Bind", ImVec2(-1.0f, 26.0f)))
+                {
+                    std::filesystem::path fullPath = std::filesystem::path(s_dirBuf) / std::string(s_classNameBuf);
+                    std::string className = std::string(s_classNameBuf);
+
+                    generateBehaviorStub(fullPath.string(), className);
+
+                    bs.scriptPath = ToProjectRelative(fullPath, projectRoot);
+                    bs.behaviorName = className;
+                    bs.instance.reset();
+                    bs.started = false;
+                    s_changed = true;
+                    if (m_ctxRef->scenePanelRef)
+                        m_ctxRef->scenePanelRef->RequestScriptBuild(true);
+                    if (m_ctxRef->onOpenScript)
+                        m_ctxRef->onOpenScript((fullPath.string() + ".hpp"), 1);
+                    s_classNameBuf[0] = '\0';
+                }
+                ImGui::PopStyleColor(4);
+                ImGui::PopStyleVar();
+                ImGui::EndDisabled();
+
+                ImGui::TreePop();
             }
-            ImGui::PopID();
-
-            // Class name row
-            NextRow();
-            ImGui::PushID("scriptname");
-            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Class Name");
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(-1.0f);
-            ImGui::InputText("##name", s_classNameBuf, sizeof(s_classNameBuf));
-            ImGui::PopID();
-
-            // Full path preview
-            if (s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0')
-            {
-                char previewBuf[640];
-                std::snprintf(previewBuf, sizeof(previewBuf), "%s/%s", s_dirBuf, s_classNameBuf);
-                NextRow(); FieldReadOnly("Full Path", previewBuf);
-            }
-
-            EndPropertyTable();
-
-            ImGui::TextDisabled("Class name only, no extension");
-
-            bool canCreate = s_dirBuf[0] != '\0' && s_classNameBuf[0] != '\0';
-            if (!canCreate) ImGui::BeginDisabled();
-
-            if (ImGui::Button("Create & Bind", ImVec2(-1.0f, 0.0f)))
-            {
-                std::string fullPath = std::string(s_dirBuf) + "/" + std::string(s_classNameBuf);
-                std::string className = std::string(s_classNameBuf);
-
-                generateBehaviorStub(fullPath, className);
-
-                bs.scriptPath = fullPath;
-                bs.behaviorName = className;
-                s_changed = true;
-                if (m_ctxRef->scenePanelRef)
-                    m_ctxRef->scenePanelRef->RequestScriptBuild();
-                s_classNameBuf[0] = '\0';
-                // Keep s_dirBuf so the next script uses the same folder
-            }
-
-            if (!canCreate) ImGui::EndDisabled();
         }
         else
         {
-            // Script bound
-            BeginPropertyTable();
-            NextRow(); FieldReadOnly("Name", bs.behaviorName.c_str());
-            NextRow(); FieldReadOnly("Path", (bs.scriptPath + ".hpp").c_str());
-            EndPropertyTable();
-
-            if (ImGui::Button("Clear", ImVec2(-1.0f, 0.0f)))
+            // Resolve script files on disk (.hpp / .h / .cpp)
+            std::error_code ec;
+            std::filesystem::path hppFile;
+            std::filesystem::path cppFile;
+            if (!bs.scriptPath.empty())
             {
+                const std::filesystem::path hppCand = ResolveProjectPath(bs.scriptPath + ".hpp", projectRoot);
+                const std::filesystem::path hCand   = ResolveProjectPath(bs.scriptPath + ".h", projectRoot);
+                const std::filesystem::path cppCand = ResolveProjectPath(bs.scriptPath + ".cpp", projectRoot);
+                if (std::filesystem::exists(hppCand, ec))      hppFile = hppCand;
+                else if (std::filesystem::exists(hCand, ec))   hppFile = hCand;
+                if (std::filesystem::exists(cppCand, ec))      cppFile = cppCand;
+            }
+            const std::string primaryFile = !hppFile.empty() ? hppFile.string()
+                : (!cppFile.empty() ? cppFile.string() : std::string());
+
+            // Script Identity & Actions Card
+            const bool isLoaded = (bs.instance != nullptr);
+            const ImVec4 iconColor = isLoaded ? Theme::AccentText() : Theme::WarnColor();
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float availW = ImGui::GetContentRegionAvail().x;
+            dl->ChannelsSplit(2);
+            dl->ChannelsSetCurrent(1);
+
+            const ImVec2 cardStart = ImGui::GetCursorScreenPos();
+            ImGui::BeginGroup();
+            ImGui::Dummy(ImVec2(availW, 5.0f));
+            ImGui::Indent(10.0f);
+
+            // Header row: icon + script class name
+            const float innerRight = cardStart.x + availW - 10.0f;
+
+            ImGui::PushStyleColor(ImGuiCol_Text, iconColor);
+            ImGui::TextUnformatted(ICON_FA_FILE_CODE);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(0.0f, 7.0f);
+
+            const std::string displayTitle = bs.behaviorName.empty() ? "(Unnamed Script)" : bs.behaviorName;
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::Text());
+            ImGui::TextUnformatted(displayTitle.c_str());
+            ImGui::PopStyleColor();
+
+            // Subtitle row: relative path + .hpp / .cpp file chips
+            {
+                std::string pathLabel = bs.scriptPath.empty() ? "(built-in behavior)" : bs.scriptPath;
+                if (!hppFile.empty() && !cppFile.empty())
+                    pathLabel += "  (.hpp, .cpp)";
+                else if (!hppFile.empty())
+                    pathLabel += "  (" + hppFile.extension().string() + ")";
+                else if (!cppFile.empty())
+                    pathLabel += "  (.cpp)";
+
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::Rgb(152, 152, 150));
+                ImGui::TextUnformatted(pathLabel.c_str());
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered() && !primaryFile.empty())
+                    ImGui::SetTooltip("%s", primaryFile.c_str());
+            }
+
+            // Subtle divider inside card
+            ImGui::Dummy(ImVec2(0.0f, 3.0f));
+            {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                dl->AddLine(ImVec2(p.x, p.y), ImVec2(innerRight, p.y), Theme::U32(Theme::Border(), 0.7f), 1.0f);
+            }
+            ImGui::Dummy(ImVec2(0.0f, 5.0f));
+
+            // Action bar: [Edit] [Visual Studio]   [Swap] [Clear]
+            const float btnH = 25.0f;
+            const float iconBtnW = 26.0f;
+            const float gap = 5.0f;
+            const float rowAvailW = std::max(60.0f, availW - 20.0f);
+            const float mainBtnsW = std::max(40.0f, rowAvailW - (iconBtnW * 2.0f) - (gap * 3.0f));
+            const float editBtnW = std::floor(mainBtnsW * 0.38f);
+            const float vsBtnW   = std::max(40.0f, mainBtnsW - editBtnW);
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 3.0f));
+
+            ImGui::BeginDisabled(primaryFile.empty());
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::AccentFill());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::AccentFillHover());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::AccentFillActive());
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::OnAccent());
+            if (ImGui::Button(ICON_FA_CODE "  Edit", ImVec2(editBtnW, btnH)))
+            {
+                if (m_ctxRef->onOpenScript)
+                    m_ctxRef->onOpenScript(primaryFile, 1);
+            }
+            ImGui::PopStyleColor(4);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Open .hpp and .cpp in built-in Code Editor");
+
+            ImGui::SameLine(0.0f, gap);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Raised());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::RaisedHover());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::BorderStrong());
+            ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderStrong());
+            if (ImGui::Button(ICON_FA_UP_RIGHT_FROM_SQUARE "  Visual Studio", ImVec2(vsBtnW, btnH)))
+            {
+                if (m_ctxRef->onOpenExternalScript)
+                    m_ctxRef->onOpenExternalScript(primaryFile, 1);
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Open script in Visual Studio");
+            ImGui::EndDisabled();
+
+            ImGui::SameLine(0.0f, gap);
+            if (ImGui::Button(ICON_FA_ARROW_RIGHT_ARROW_LEFT "##swapScript", ImVec2(iconBtnW, btnH)))
+            {
+                refreshScriptList();
+                ImGui::OpenPopup("##PickScript");
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Change script");
+            ImGui::PopStyleColor(4);
+
+            ImGui::SameLine(0.0f, gap);
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Raised());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::DangerFill());
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::DangerFillActive());
+            ImGui::PushStyleColor(ImGuiCol_Border, Theme::BorderStrong());
+            if (ImGui::Button(ICON_FA_XMARK "##clearScript", ImVec2(iconBtnW, btnH)))
+            {
+                if (bs.instance && bs.started)
+                    bs.instance->OnDestroy();
+                bs.instance.reset();
+                bs.started = false;
                 bs.scriptPath.clear();
                 bs.behaviorName.clear();
+                bs.serializedFields = Json::Object();
                 s_changed = true;
-                if (m_ctxRef->scenePanelRef)
-                    m_ctxRef->scenePanelRef->RequestScriptBuild();
+                if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+                    m_ctxRef->scenePanelRef->MarkSceneAsDirty();
             }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Unbind script");
+            ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar(3);
+
+            ImGui::Unindent(10.0f);
+            ImGui::Dummy(ImVec2(availW, 7.0f));
+            ImGui::EndGroup();
+
+            const ImVec2 cardEnd(cardStart.x + availW, ImGui::GetItemRectMax().y);
+            dl->ChannelsSetCurrent(0);
+            dl->AddRectFilled(cardStart, cardEnd, Theme::U32(Theme::Sunken()), 4.0f);
+            dl->AddRect(cardStart, cardEnd, Theme::U32(Theme::Border()), 4.0f, 0, 1.0f);
+            dl->ChannelsMerge();
+
+            drawScriptPickerPopup();
         }
 
         if (bs.instance)
         {
-            ImGui::Separator();
+            ImGui::Spacing();
+
+            // Section header: Exposed Fields + subtle divider line (+ Live indicator during Play)
+            {
+                const ImVec2 pos = ImGui::GetCursorScreenPos();
+                const float availW = ImGui::GetContentRegionAvail().x;
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::TextDim());
+                ImGui::TextUnformatted(ICON_FA_SLIDERS "  Exposed Fields");
+                ImGui::PopStyleColor();
+
+                const ImVec2 lblMax = ImGui::GetItemRectMax();
+                const float lineY = (pos.y + lblMax.y) * 0.5f;
+                float lineEndX = pos.x + availW;
+
+                if (isPlaying)
+                {
+                    const char* liveTag = "Live";
+                    const ImVec2 ts = ImGui::CalcTextSize(liveTag);
+                    const float tagW = ts.x + 10.0f;
+                    const ImVec2 tMin(pos.x + availW - tagW, pos.y - 1.0f);
+                    const ImVec2 tMax(pos.x + availW, lblMax.y + 1.0f);
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    dl->AddRectFilled(tMin, tMax, Theme::U32(Theme::Rgb(42, 128, 72, 0.30f)), 3.0f);
+                    dl->AddText(ImVec2(tMin.x + 5.0f, pos.y), Theme::U32(Theme::Rgb(154, 232, 178)), liveTag);
+                    lineEndX = tMin.x - 8.0f;
+                }
+
+                if (lineEndX > lblMax.x + 12.0f)
+                {
+                    ImGui::GetWindowDrawList()->AddLine(
+                        ImVec2(lblMax.x + 8.0f, lineY),
+                        ImVec2(lineEndX, lineY),
+                        Theme::U32(Theme::Border(), 0.8f), 1.0f);
+                }
+            }
+
+            ImGui::Spacing();
+
             EditorFields visitor;
+            visitor.requestPicker = [this, projectRoot](
+                const char*, const char* ext, std::function<void(const std::string&)> cb)
+            {
+                std::string startDir = projectRoot.empty() ? "" : (projectRoot / "assets").string();
+                if (!startDir.empty() && !std::filesystem::exists(startDir))
+                    startDir = projectRoot.string();
+
+                std::string filterName = "All Files (*.*)";
+                std::string filterSpec = "*.*";
+                if (ext && ext[0] != '\0')
+                {
+                    std::string cleanExt = ext;
+                    if (cleanExt[0] != '.') cleanExt = "." + cleanExt;
+                    filterName = "Asset Files (*" + cleanExt + ")";
+                    filterSpec = "*" + cleanExt;
+                }
+
+                std::string picked = OpenNativeFileDialog("Select Asset", filterName.c_str(), filterSpec.c_str(), startDir);
+                if (!picked.empty() && cb)
+                {
+                    cb(ToProjectRelative(picked, projectRoot));
+                    s_changed = true;
+                    if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+                        m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+                }
+            };
+
             BeginPropertyTable();
             bs.instance->ReflectFields(visitor);
             EndPropertyTable();
+
+            if (visitor.fieldCount == 0)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::Rgb(145, 145, 143));
+                ImGui::TextWrapped("No exposed fields.");
+                ImGui::PopStyleColor();
+            }
+
+            bs.instance->OnInspect();
+
+            if (visitor.anyChanged)
+            {
+                bs.CaptureFields();
+                s_changed = true;
+                if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+                    m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+            }
         }
-        else if (!bs.scriptPath.empty())
+        else if (!bs.scriptPath.empty() || !bs.behaviorName.empty())
         {
-            ImGui::TextDisabled("Script instance not loaded");
+            ImGui::Spacing();
+
+            // Amber callout banner with quick Compile button
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float availW = ImGui::GetContentRegionAvail().x;
+            dl->ChannelsSplit(2);
+            dl->ChannelsSetCurrent(1);
+
+            const ImVec2 boxStart = ImGui::GetCursorScreenPos();
+            ImGui::BeginGroup();
+            ImGui::Dummy(ImVec2(availW, 5.0f));
+            ImGui::Indent(10.0f);
+
+            ImGui::PushTextWrapPos(boxStart.x + availW - 10.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, Theme::WarnColor());
+            ImGui::TextUnformatted(ICON_FA_TRIANGLE_EXCLAMATION "  Script is not loaded yet.");
+            ImGui::PopStyleColor();
+            ImGui::TextDisabled("Compile GameScripts to instantiate this behavior and inspect its exposed fields.");
+            ImGui::PopTextWrapPos();
+
+            ImGui::Spacing();
+            ImGui::BeginDisabled(isBuilding);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Raised());
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::RaisedHover());
+            ImGui::PushStyleColor(ImGuiCol_Border, Theme::WarnColor());
+            if (ImGui::Button(isBuilding ? ICON_FA_SPINNER "  Compiling..." : ICON_FA_HAMMER "  Compile Scripts",
+                ImVec2(availW - 20.0f, 24.0f)))
+            {
+                if (m_ctxRef->onRebuildScripts)
+                    m_ctxRef->onRebuildScripts(false);
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar(2);
+            ImGui::EndDisabled();
+
+            ImGui::Unindent(10.0f);
+            ImGui::Dummy(ImVec2(availW, 6.0f));
+            ImGui::EndGroup();
+
+            const ImVec2 boxEnd(boxStart.x + availW, ImGui::GetItemRectMax().y);
+            dl->ChannelsSetCurrent(0);
+            dl->AddRectFilled(boxStart, boxEnd, Theme::U32(Theme::Rgb(242, 201, 109, 0.08f)), 4.0f);
+            dl->AddRect(boxStart, boxEnd, Theme::U32(Theme::WarnColor(), 0.35f), 4.0f, 0, 1.0f);
+            dl->ChannelsMerge();
         }
 
         EndComponent();
     }
 
     if (menu.copyRequested)
-        m_clipboard = BehaviorScriptClipboard{ bs.scriptPath, bs.behaviorName };
+    {
+        if (bs.instance) bs.CaptureFields();
+        m_clipboard = BehaviorScriptClipboard{ bs.scriptPath, bs.behaviorName, bs.serializedFields };
+    }
 
     if (menu.resetRequested)
     {
+        if (bs.instance && bs.started)
+            bs.instance->OnDestroy();
         bs.scriptPath.clear();
         bs.behaviorName.clear();
+        bs.serializedFields = Json::Object();
         bs.instance.reset();
         bs.started = false;
         s_changed = true;
-        if (m_ctxRef->scenePanelRef)
-        {
-            m_ctxRef->scenePanelRef->RequestScriptBuild();
+        if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
             m_ctxRef->scenePanelRef->MarkSceneAsDirty();
-        }
     }
 
     if (menu.pasteRequested && menu.canPaste)
     {
         const auto& clip = std::get<BehaviorScriptClipboard>(m_clipboard);
+        if (bs.instance && bs.started)
+            bs.instance->OnDestroy();
         bs.scriptPath = clip.scriptPath;
         bs.behaviorName = clip.behaviorName;
+        bs.serializedFields = clip.serializedFields;
         bs.instance.reset();
         bs.started = false;
-        s_changed = true;
-        if (m_ctxRef->scenePanelRef)
+        if (BehaviorRegistry::Get().Has(bs.behaviorName))
         {
-            m_ctxRef->scenePanelRef->RequestScriptBuild();
-            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
+            if (auto scriptSys = m_ecsRef->GetSystem<ScriptSystem>())
+                scriptSys->InstantiateBehavior(entity);
         }
+        s_changed = true;
+        if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
+            m_ctxRef->scenePanelRef->MarkSceneAsDirty();
     }
 
     if (menu.removeRequested)
     {
-        m_ecsRef->RemoveComponent<BehaviorScript>(static_cast<EntityID>(m_ctxRef->selectedEntity));
+        m_ecsRef->RemoveComponent<BehaviorScript>(entity);
         s_changed = true;
-        if (m_ctxRef->scenePanelRef)
-        {
-            m_ctxRef->scenePanelRef->RequestScriptBuild();
+        if (!m_ctxRef->IsPlaying() && m_ctxRef->scenePanelRef)
             m_ctxRef->scenePanelRef->MarkSceneAsDirty();
-        }
     }
 }
 
@@ -1164,6 +2005,9 @@ void InspectorPanel::generateBehaviorStub(const std::string& path, const std::st
 {
     std::string hppPath = path + ".hpp";
     std::string cppPath = path + ".cpp";
+
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
 
     // Do not overwrite existing files
     if (std::ifstream(hppPath) || std::ifstream(cppPath))
@@ -1176,14 +2020,29 @@ void InspectorPanel::generateBehaviorStub(const std::string& path, const std::st
     if (hpp.is_open())
     {
         hpp << "#pragma once\n";
-        hpp << "#include <Core/Behavior/Behavior.h>\n\n";
+        hpp << "#include <Core/Behavior/Behavior.h>\n";
+        hpp << "#include <Core/Components/Transform2D.h>\n";
+        hpp << "#include <Core/Debug.h>\n\n";
         hpp << "class " << className << " : public Nova::Behavior\n";
         hpp << "{\n";
         hpp << "public:\n";
+        hpp << "    float speed = 100.0f;\n";
+        hpp << "    bool active = true;\n\n";
         hpp << "    const char* GetName() const override { return \"" << className << "\"; }\n\n";
-        hpp << "    void OnStart()          override {}\n";
-        hpp << "    void OnUpdate(float dt) override {}\n";
-        hpp << "    void OnDestroy()        override {}\n";
+        hpp << "    NOVA_FIELDS(\n";
+        hpp << "        NOVA_FIELD(speed),\n";
+        hpp << "        NOVA_FIELD(active)\n";
+        hpp << "    )\n\n";
+        hpp << "    void OnStart() override\n";
+        hpp << "    {\n";
+        hpp << "    }\n\n";
+        hpp << "    void OnUpdate(float dt) override\n";
+        hpp << "    {\n";
+        hpp << "        if (!active) return;\n";
+        hpp << "    }\n\n";
+        hpp << "    void OnDestroy() override\n";
+        hpp << "    {\n";
+        hpp << "    }\n";
         hpp << "};\n";
     }
 
@@ -1195,5 +2054,5 @@ void InspectorPanel::generateBehaviorStub(const std::string& path, const std::st
         cpp << "REGISTER_BEHAVIOR(" << className << ")\n";
     }
 
-    Debug::LogInfo("[Editor] Generated behavior stub: %s.hpp / %s.cpp", path.c_str(), path.c_str());
+    Debug::LogInfo("[Editor] Generated behavior script: %s.hpp / %s.cpp", path.c_str(), path.c_str());
 }
